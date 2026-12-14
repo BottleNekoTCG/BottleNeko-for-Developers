@@ -1,0 +1,37 @@
+const cachePrefix = 'bottleneko-developers-offline-'
+const cacheName = cachePrefix + '2'
+const offlinePage = '/pwa/offline.html'
+const offlineIcon = '/pwa/icon-192.png'
+const publicPages = new Set(['/', '/docs', '/docs/ai', '/changelog', '/feedback', '/apply', '/claim'])
+
+self.addEventListener('install', (event) => {
+  event.waitUntil((async () => {
+    const cache = await caches.open(cacheName)
+    await cache.addAll([offlinePage, offlineIcon].map((path) => new Request(path, { cache: 'reload', credentials: 'omit' })))
+    await self.skipWaiting()
+  })())
+})
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil((async () => {
+    const keys = await caches.keys()
+    await Promise.all(keys.filter((key) => key.startsWith(cachePrefix) && key !== cacheName).map((key) => caches.delete(key)))
+    await self.clients.claim()
+  })())
+})
+
+self.addEventListener('fetch', (event) => {
+  const { request } = event
+  const url = new URL(request.url)
+  if (request.method !== 'GET' || url.origin !== self.location.origin) return
+
+  if (request.mode === 'navigate' && (publicPages.has(url.pathname) || /^\/admin(?:\/|$)/.test(url.pathname))) {
+    event.respondWith(fetch(request).catch(async () => {
+      return await caches.match(offlinePage, { cacheName }) ?? Response.error()
+    }))
+  } else if (request.destination === 'image' && url.pathname === offlineIcon && !url.search) {
+    event.respondWith((async () => {
+      return await caches.match(offlineIcon, { cacheName }) ?? fetch(request)
+    })())
+  }
+})

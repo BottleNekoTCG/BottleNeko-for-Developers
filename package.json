@@ -1,0 +1,49 @@
+{
+  "name": "bottleneko-for-developers",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "changelog:check": "node scripts/check-api-changelog.mjs",
+    "prebuild": "npm run changelog:check",
+    "build": "vite build",
+    "start": "node server/index.mjs",
+    "lint": "eslint .",
+    "test": "node --test",
+    "admin:password": "node scripts/admin-password.mjs",
+    "test:browser": "npm run build && node tests/browser.mjs"
+  },
+  "dependencies": {
+    "@firebase/app": "0.15.1",
+    "@firebase/auth": "1.13.3",
+    "@lucide/vue": "^1.91.0",
+    "@modelcontextprotocol/server": "^2.5.0",
+    "@octokit/app": "16.1.5",
+    "@octokit/core": "7.0.8",
+    "altcha": "3.9.0",
+    "altcha-lib": "2.10.0",
+    "better-sqlite3": "^12.4.1",
+    "dotenv": "^16.6.1",
+    "fastify": "^5.6.2",
+    "jose": "6.3.1",
+    "markdown-it": "15.0.3",
+    "nodemailer": "10.6.7",
+    "pg": "^8.16.3",
+    "vue": "^3.5.24",
+    "zod": "^4.1.13"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.4.0",
+    "@eslint/js": "10.0.1",
+    "@playwright/test": "^1.57.0",
+    "@vitejs/plugin-vue": "^6.0.1",
+    "eslint": "10.17.0",
+    "eslint-plugin-vue": "10.13.0",
+    "globals": "17.15.0",
+    "vite": "^7.2.2"
+  }
+}

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 開發者回饋
+    url: https://developers.bottleneko.app/feedback
+    about: 透過開發者平台提交公開回饋，可免登入 GitHub。
+  - name: 私下回報安全問題
+    url: https://github.com/BottleNekoTCG/BottleNeko-for-Developers/security/advisories/new
+    about: 涉及存取權限、憑證或個資的問題請在這裡私下回報。

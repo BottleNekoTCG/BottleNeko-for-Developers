@@ -1,0 +1,49 @@
+import { readFile } from 'node:fs/promises'
+import MarkdownIt from 'markdown-it'
+import { legalDocuments, legalVersion } from '../shared/legal.mjs'
+
+const markdown = new MarkdownIt({ html: false, linkify: false })
+const publishedVersions = ['2026-12-14', '2026-12-14-2', '2026-12-14-3']
+
+export async function legalPages() {
+  if (!publishedVersions.includes(legalVersion)) throw new Error('Missing published legal version')
+  return Promise.all(publishedVersions.flatMap((version) => legalDocuments.map(async ({ id, title, filename }) => {
+    const path = '/legal/' + version + '/'
+    const raw = await readFile(new URL('../docs/legal/' + version + '/' + filename, import.meta.url), 'utf8')
+    const body = markdown.render(raw.replace(/\]\(([^/)]+\.md)\)/g, (match, file) => {
+      const linked = legalDocuments.find((document) => document.filename === file)
+      return linked ? '](' + path + linked.id + ')' : match
+    }))
+    const links = legalDocuments.map((document) =>
+      '<a href="' + path + document.id + '"' + (document.id === id ? ' aria-current="page"' : '') + '>' + document.title + '</a>',
+    ).join('')
+    return { id, version, path: path + id, html: renderLegalPage(title, body, links) }
+  })))
+}
+
+function renderLegalPage(title, body, links) {
+  return `<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fcfbff">
+  <title>${title}｜BottleNeko 開發者平台</title>
+  <style>
+    *{box-sizing:border-box}body{margin:0;background:#f8f7fb;color:#201a2b;font:16px/1.75 system-ui,sans-serif}
+    .frame{max-width:52rem;margin:auto;padding:0 max(1rem,env(safe-area-inset-right)) 0 max(1rem,env(safe-area-inset-left))}
+    header{background:#fcfbff;border-bottom:1px solid #e8e3ef}nav .frame{display:flex;flex-wrap:wrap;gap:.25rem 1rem;align-items:center;padding-block:.75rem}
+    a{color:#4e2b9f;text-underline-offset:.2em}nav a{display:inline-flex;align-items:center;min-height:44px;font-size:.92rem}
+    nav a:first-child{font-weight:700;margin-inline-end:auto}nav a[aria-current]{font-weight:700;color:#201a2b}
+    article{margin:1.5rem 0 2.75rem;padding:clamp(1rem,4vw,2.25rem);background:white;border:1px solid #e8e3ef;border-radius:1rem}
+    h1,h2{line-height:1.35}h1{margin:0;font-size:clamp(1.5rem,4vw,2.25rem)}h2{font-size:1.2rem;margin:1.75rem 0 .5rem}p{margin:.5rem 0 .9rem}
+    blockquote{color:#696275;border-inline-start:3px solid #e8e3ef;margin:.85rem 0;padding-inline-start:.75rem}
+    table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:.91rem}th,td{text-align:left;vertical-align:top;padding:.45rem;border-bottom:1px solid #e8e3ef;overflow-wrap:anywhere}
+    th:first-child{width:20%}code{overflow-wrap:anywhere;background:#f3eefb;border-radius:.25rem;padding:.15rem}a:focus-visible{outline:3px solid #9975e5;outline-offset:3px}
+  </style>
+</head>
+<body>
+  <header><nav aria-label="法律文件"><div class="frame"><a href="/">BottleNeko 開發者平台</a>${links}</div></nav></header>
+  <main class="frame"><article>${body}</article></main>
+</body></html>`
+}

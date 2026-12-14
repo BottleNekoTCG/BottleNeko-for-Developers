@@ -1,0 +1,87 @@
+<script setup>
+import { ArrowDown, ArrowRight, ArrowUpRight, BookOpen, ChevronRight, ClipboardList, CodeXml, History, House, KeyRound, LockKeyhole, MessageSquare, ShieldCheck } from '@lucide/vue'
+import Brand from './Brand.vue'
+import Docs from './Docs.vue'
+import Admin from './Admin.vue'
+import { adminSection } from '../shared/admin-routes.mjs'
+import PartnerForm from './PartnerForm.vue'
+import ClaimToken from './ClaimToken.vue'
+import Changelog from './Changelog.vue'
+import Feedback from './Feedback.vue'
+import { changelogPath } from '../shared/api-changelog.mjs'
+import { feedbackPath } from '../shared/feedback.mjs'
+import { legalDocuments } from '../shared/legal.mjs'
+
+const page = location.pathname
+if (page === changelogPath) document.title = '版本紀錄｜BottleNeko 開發者平台'
+if (page === feedbackPath) document.title = '寫回饋｜BottleNeko 開發者平台'
+</script>
+
+<template>
+  <Admin v-if="adminSection(page)" />
+  <div v-else class="public-shell">
+    <header class="public-header">
+      <div class="public-header-inner">
+        <Brand />
+        <nav aria-label="主要導覽" class="public-nav">
+          <a href="/" class="home-tab" :aria-current="page === '/' ? 'page' : undefined"><House :size="18" /> <span>首頁</span></a>
+          <a href="/docs" :aria-current="page === '/docs' ? 'page' : undefined"><BookOpen :size="18" /> <span>API 文件</span></a>
+          <a :href="changelogPath" :aria-current="page === changelogPath ? 'page' : undefined"><History :size="18" /> <span>版本紀錄</span></a>
+          <a :href="feedbackPath" :aria-current="page === feedbackPath ? 'page' : undefined"><MessageSquare :size="18" /> <span>寫回饋</span></a>
+          <a href="/apply" aria-label="開發者申請" :aria-current="page === '/apply' ? 'page' : undefined"><ClipboardList :size="18" /> <span class="long-tab-label">開發者申請</span><span class="short-tab-label" aria-hidden="true">申請</span></a>
+          <a href="/admin"><LockKeyhole :size="15" /> <span>管理台</span></a>
+        </nav>
+      </div>
+    </header>
+
+    <Docs v-if="page === '/docs'" />
+    <Changelog v-else-if="page === changelogPath" />
+    <Feedback v-else-if="page === feedbackPath" />
+    <PartnerForm v-else-if="page === '/apply'" />
+    <ClaimToken v-else-if="page === '/claim'" />
+    <main v-else class="public-main">
+      <section class="hero">
+        <div class="hero-copy">
+          <div class="hero-tag"><span class="status-dot"></span> BottleNeko 開發者平台</div>
+          <h1>將 BottleNeko<br />接入你的<span>應用。</span></h1>
+          <p>使用 BottleNeko 發給你的 token，查閱獲准的 API 文件，並將公開牌組匯入你的服務。</p>
+          <div class="hero-actions">
+            <a class="button primary" href="/apply">申請 API 存取 <ArrowRight :size="18" /></a>
+            <a class="button subtle" href="#getting-started">串接步驟 <ArrowDown :size="16" /></a>
+          </div>
+        </div>
+        <div class="access-preview" aria-label="API 存取流程">
+          <div class="preview-top"><span><CodeXml :size="19" /> API 存取</span><LockKeyhole :size="17" /></div>
+          <div class="preview-tile">
+            <div class="preview-icon"><KeyRound :size="19" /></div>
+            <div><strong>開發者 token</strong><p>由 BottleNeko 管理員建立</p></div>
+          </div>
+          <div class="preview-line"></div>
+          <div class="preview-tile">
+            <div class="preview-icon success"><ShieldCheck :size="19" /></div>
+            <div><strong>核准的 API</strong><p>依 token 查閱文件與使用配額</p></div>
+          </div>
+          <div class="preview-bottom"><span class="terminal-prompt">$</span> Authorization: Bearer <span class="terminal-secret">••••••••</span></div>
+        </div>
+      </section>
+      <section class="steps" id="getting-started">
+        <div class="section-title">
+          <h2>串接步驟</h2>
+          <p>填寫開發者申請，由 BottleNeko 管理員審核 API 存取權限。</p>
+        </div>
+        <div class="steps-grid">
+          <article><span class="feature-icon"><KeyRound :size="21" /></span><h3>取得 token</h3><p>申請核准後，請使用通知信中的連結領取 token。</p></article>
+          <article><span class="feature-icon"><BookOpen :size="21" /></span><h3>查閱文件</h3><p>輸入 token 後查看使用方式、範例、錯誤回應，或下載 OpenAPI 檔案。</p></article>
+          <article><span class="feature-icon"><CodeXml :size="21" /></span><h3>在後端呼叫 API</h3><p>將 token 存在伺服端，透過 Authorization 標頭呼叫。</p></article>
+        </div>
+        <a class="text-link" href="/docs">前往 API 文件 <ChevronRight :size="16" /></a>
+      </section>
+    </main>
+    <footer class="public-footer">
+      <span>BottleNeko 開發者平台</span>
+      <a href="/docs/ai">AI 串接指南</a>
+      <a v-for="document in legalDocuments" :key="document.id" :href="'/legal/' + document.id">{{ document.title }}</a>
+      <a href="https://bottleneko.app" target="_blank" rel="noopener noreferrer">BottleNeko 官網 <ArrowUpRight :size="15" /></a>
+    </footer>
+  </div>
+</template>

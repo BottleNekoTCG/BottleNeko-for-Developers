@@ -1,0 +1,21 @@
+services:
+  platform:
+    build: .
+    env_file: .env
+    environment:
+      BN_MODE: live
+      HOST: 0.0.0.0
+      PORT: 4174
+      PLATFORM_DATABASE: /app/data/live.sqlite
+    ports:
+      - "127.0.0.1:4174:4174"
+    volumes:
+      - platform-data:/app/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4174/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+volumes:
+  platform-data:

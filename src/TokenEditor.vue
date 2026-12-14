@@ -1,0 +1,73 @@
+<script setup>
+import { nextTick, onMounted, reactive, ref } from 'vue'
+import { KeyRound, X } from '@lucide/vue'
+
+const props = defineProps({ token: Object, application: Object, save: Function })
+const emit = defineEmits(['close'])
+const dialog = ref(null)
+const busy = ref(false)
+const message = ref('')
+const token = props.token
+const submission = props.application?.submission
+const needsCommercialApproval = Boolean(submission?.commercial)
+
+function localDate(timestamp) {
+  if (!timestamp) return ''
+  const date = new Date(timestamp)
+  return new Date(timestamp - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+}
+
+const form = reactive({
+  label: token?.label ?? submission?.service ?? '',
+  partner: token?.partner ?? submission?.partner ?? '',
+  contact: token?.contact ?? submission?.contact_email ?? '',
+  purpose: token?.purpose ?? submission?.purpose ?? '',
+  minute_limit: token?.minute_limit ?? 30,
+  day_limit: token?.day_limit ?? submission?.daily_estimate ?? 1000,
+  expiry: localDate(token?.expires_at),
+})
+
+onMounted(async () => {
+  await nextTick()
+  dialog.value.showModal()
+})
+
+async function submit() {
+  busy.value = true
+  message.value = ''
+  try {
+    const { expiry, ...details } = form
+    await props.save({ ...details, expires_at: expiry ? new Date(expiry).getTime() : null })
+    emit('close')
+  } catch (error) { message.value = error.message }
+  finally { busy.value = false }
+}
+</script>
+
+<template>
+  <dialog ref="dialog" class="modal token-editor" aria-labelledby="token-editor-title" @cancel.prevent="!busy && emit('close')">
+    <form @submit.prevent="submit">
+      <div class="token-editor-body">
+        <header class="modal-header"><span class="feature-icon"><KeyRound :size="20" /></span><button class="icon-button" type="button" aria-label="關閉表單" :disabled="busy" @click="emit('close')"><X :size="21" /></button></header>
+        <h2 id="token-editor-title">{{ submission ? '核准並建立 token' : token ? '編輯 token 設定' : '建立 token' }}</h2>
+        <p v-if="submission">已帶入申請資料。確認核准用途與配額後，即可發放 token。</p>
+        <p v-else>{{ token ? '可調整用量上限及到期時間。' : '發放 token 後即可使用最新版 API 與文件。' }}</p>
+        <p v-if="submission">核准通知會寄到申請人填寫的 {{ submission.contact_email }}。</p>
+        <div class="editor-grid">
+          <label>Token 名稱<input v-model="form.label" placeholder="例如 牌組匯入" maxlength="80" required /></label>
+          <label>開發者<input v-model="form.partner" placeholder="開發者或組織名稱" maxlength="120" required /></label>
+          <label class="wide">聯絡方式 <small>選填</small><input v-model="form.contact" placeholder="電子郵件或聯絡人" maxlength="160" /></label>
+          <label class="wide">核准用途 <small>{{ needsCommercialApproval ? '商用必填' : '選填' }}</small><textarea v-model="form.purpose" :readonly="Boolean(token?.commercial)" :required="needsCommercialApproval" maxlength="500" rows="2" placeholder="例如 店內商品比對，試行用途" /></label>
+          <div v-if="needsCommercialApproval" class="wide application-details"><strong>申請人填寫的商用與資料使用說明</strong><p class="multiline">{{ submission.commercial_details }}</p></div>
+          <small v-if="needsCommercialApproval && !application.legal_version" class="wide">請先結案並請申請人重新填寫及同意條款。</small>
+          <small v-else-if="needsCommercialApproval" class="wide">這筆申請包含商業用途。核准信會列明應用、用途、配額與期限。請在核准用途中註明核准的保存條件。</small>
+          <label>每分鐘上限<input v-model.number="form.minute_limit" type="number" min="1" max="10000" required /></label>
+          <label>每日上限<input v-model.number="form.day_limit" type="number" min="1" max="1000000" required /></label>
+          <label class="wide">到期時間 <small>選填，使用瀏覽器當地時間</small><input v-model="form.expiry" type="datetime-local" /></label>
+        </div>
+        <p v-if="message" class="feedback error" role="alert">{{ message }}</p>
+      </div>
+      <footer class="modal-actions"><button class="button secondary" type="button" :disabled="busy" @click="emit('close')">取消</button><button class="button primary" type="submit" :disabled="busy || (needsCommercialApproval && !application.legal_version)">{{ busy ? '儲存中…' : submission ? '確認核准並發放' : token ? '儲存變更' : '建立 token' }}</button></footer>
+    </form>
+  </dialog>
+</template>
