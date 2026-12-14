@@ -1,0 +1,90 @@
+name: Publish developer feedback
+
+on:
+  schedule:
+    - cron: '3-58/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Verify the connections without publishing feedback
+        type: boolean
+        default: true
+
+permissions:
+  issues: write
+
+concurrency:
+  group: developer-feedback-publisher
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      FEEDBACK_SYNC_KEY: ${{ secrets.FEEDBACK_SYNC_KEY }}
+      GITHUB_TOKEN: ${{ github.token }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+    steps:
+      - name: Publish the recorded feedback
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          const { FEEDBACK_SYNC_KEY, GITHUB_TOKEN, GITHUB_REPOSITORY, DRY_RUN } = process.env
+          if (!FEEDBACK_SYNC_KEY || !GITHUB_TOKEN || GITHUB_REPOSITORY !== 'BottleNekoTCG/BottleNeko-for-Developers') {
+            throw new Error('Feedback publisher configuration is missing or points to a different repository.')
+          }
+          const platform = 'https://developers.bottleneko.app/internal/feedback'
+          const issues = 'https://api.github.com/repos/' + GITHUB_REPOSITORY + '/issues'
+
+          async function json(url, token, { method = 'GET', body, github = false } = {}) {
+            const response = await fetch(url, {
+              method, redirect: 'error', signal: AbortSignal.timeout(10_000),
+              headers: {
+                Authorization: 'Bearer ' + token,
+                ...(body ? { 'Content-Type': 'application/json' } : {}),
+                ...(github ? { Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2026-03-10' } : {}),
+              },
+              ...(body ? { body: JSON.stringify(body) } : {}),
+            })
+            if (!response.ok) throw new Error((github ? 'GitHub' : 'Feedback queue') + ' returned HTTP ' + response.status)
+            return response.status === 204 ? null : response.json()
+          }
+
+          const queue = (endpoint, options) => json(platform + endpoint, FEEDBACK_SYNC_KEY, options)
+          const github = (query, options) => json(issues + query, GITHUB_TOKEN, { ...options, github: true })
+
+          // An issue may already exist if GitHub accepted it before the queue was acknowledged.
+          async function findPublished(item, marker) {
+            if (item.attempts === 1) return undefined
+            const query = new URLSearchParams({
+              state: 'all', creator: 'github-actions[bot]', per_page: '100',
+              since: new Date(item.created_at).toISOString(),
+            })
+            for (let page = 1; ; page++) {
+              query.set('page', String(page))
+              const matches = await github('?' + query.toString())
+              const existing = matches.find((issue) => !issue.pull_request && issue.body?.trimEnd().endsWith(marker))
+              if (existing || matches.length < 100) return existing
+            }
+          }
+
+          if (DRY_RUN === 'true') {
+            await queue('/status')
+            await github('?per_page=1')
+            console.log('Feedback queue and GitHub Issues connections verified.')
+          } else {
+            for (let index = 0; index < 12; index++) {
+              const item = await queue('/claim', { method: 'POST' })
+              if (!item) break
+              const marker = '<!-- bottleneko-feedback:' + item.id + ' -->'
+              const fence = '`'.repeat(Math.max(3, ...Array.from(item.description.matchAll(/`+/g), (match) => match[0].length + 1)))
+              const title = ('[' + item.type + '] ' + item.title).replaceAll('@', '@\u200b')
+              const body = '### 回饋內容\n\n' + fence + '\n' + item.description + '\n' + fence
+                + '\n\n### 平台 API 版本\n\n' + item.api_version + '\n\n' + marker
+              const issue = await findPublished(item, marker) ?? await github('', { method: 'POST', body: { title, body } })
+              await queue('/complete', { method: 'POST', body: { id: item.id, lease: item.lease, number: issue.number } })
+              console.log('Feedback linked to issue #' + issue.number)
+            }
+          }
+          NODE
