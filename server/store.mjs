@@ -4,14 +4,17 @@ import { dirname } from 'node:path'
 import { mkdirSync } from 'node:fs'
 import { hash, secret, tokenVault } from './security.mjs'
 import { deckFormats, deckScopes } from './catalog.mjs'
+import { applicationMailbox, applicationName, applicationWebsite } from '../shared/application-identity.mjs'
 
 const MINUTE = 60_000
 const DAY = 86_400_000
 const APPLICATION_RETENTION = 90 * DAY
+const RECOVERY_LINK_LIFETIME = 60 * MINUTE
 const TAIPEI_OFFSET = 8 * 60 * MINUTE
 const submissionMailRetry = [MINUTE, 5 * MINUTE, 15 * MINUTE, 60 * MINUTE]
 const maxSubmissionMailAttempts = submissionMailRetry.length + 1
 const tokenLookup = 'SELECT * FROM tokens WHERE id = ?'
+export const recoveryVerificationContext = 'token-recovery'
 
 function yearAfter(timestamp) {
   const taipei = new Date(timestamp + TAIPEI_OFFSET)
@@ -29,6 +32,9 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
   db.pragma('journal_mode = WAL')
   db.pragma('busy_timeout = 5000')
   db.pragma('secure_delete = ON')
+  db.function('application_mailbox', { deterministic: true }, applicationMailbox)
+  db.function('application_name', { deterministic: true }, applicationName)
+  db.function('application_website', { deterministic: true }, applicationWebsite)
   db.exec(`
     CREATE TABLE IF NOT EXISTS tokens (
       id TEXT PRIMARY KEY, token_hash TEXT UNIQUE NOT NULL, prefix TEXT NOT NULL,
@@ -83,6 +89,13 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
       claim_hash TEXT UNIQUE, claim_envelope TEXT, expires_at INTEGER,
       sending_at INTEGER, sent_at INTEGER, failed_at INTEGER, claimed_at INTEGER
     );
+    CREATE TABLE IF NOT EXISTS application_token_recovery (
+      id TEXT PRIMARY KEY, application_id TEXT NOT NULL UNIQUE REFERENCES partner_applications (id) ON DELETE CASCADE,
+      token_id TEXT NOT NULL REFERENCES tokens (id) ON DELETE CASCADE,
+      requested_at INTEGER NOT NULL, available_at INTEGER NOT NULL,
+      attempts INTEGER NOT NULL DEFAULT 0, lease TEXT, sent_at INTEGER,
+      claim_hash TEXT, claim_envelope TEXT, expires_at INTEGER
+    );
     CREATE TABLE IF NOT EXISTS application_mail_credentials (
       id INTEGER PRIMARY KEY CHECK (id = 1), envelope TEXT NOT NULL
     );
@@ -129,13 +142,21 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
     }
     db.exec(`INSERT OR IGNORE INTO application_tokens (token_id, application_id)
       SELECT issued_token_id, id FROM partner_applications WHERE issued_token_id IS NOT NULL`)
+    if (!db.pragma('table_info(application_token_recovery)').some(({ name }) => name === 'claim_hash')) {
+      db.exec(`ALTER TABLE application_token_recovery ADD COLUMN claim_hash TEXT;
+        ALTER TABLE application_token_recovery ADD COLUMN claim_envelope TEXT;
+        ALTER TABLE application_token_recovery ADD COLUMN expires_at INTEGER;`)
+    }
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS application_recovery_claim_hash ON application_token_recovery (claim_hash)')
   }).immediate()
 
   const statements = {
     getToken: db.prepare(tokenLookup),
     findHash: db.prepare('SELECT * FROM tokens WHERE token_hash = ?'),
-    list: db.prepare(`SELECT t.*, MAX(u.at) AS last_used, SUM(COALESCE(u.charged, 0)) AS used_today
-      FROM tokens t LEFT JOIN usage u ON u.token_id = t.id AND u.at >= ? GROUP BY t.id ORDER BY t.created_at DESC, t.id`),
+    list: db.prepare(`SELECT t.*, MAX(u.at) AS last_used, COALESCE(c.count, 0) AS used_today FROM tokens t
+      LEFT JOIN usage u ON u.token_id = t.id AND u.at >= @today
+      LEFT JOIN counters c ON c.token_id = t.id AND c.window_ms = @day AND c.start_at = @today
+      GROUP BY t.id ORDER BY t.created_at DESC, t.id`),
     getLastUsage: db.prepare('SELECT MAX(at) AS last_used FROM usage WHERE token_id = ?'),
     getCount: db.prepare('SELECT count FROM counters WHERE token_id = ? AND window_ms = ? AND start_at = ?'),
     count: db.prepare(`INSERT INTO counters VALUES (?, ?, ?, ?)
@@ -175,15 +196,23 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
       a.invitation_hash LIKE 'public:%' AS is_public, d.application_id AS delivery_id,
       d.sent_at AS email_sent_at, d.sending_at, d.failed_at, d.claimed_at, d.expires_at AS claim_expires_at,
       v.verified_at AS email_verified_at, l.version AS legal_version, l.accepted_at AS legal_accepted_at,
-      t.commercial AS commercial
+      t.commercial AS commercial, t.id AS issued_token_id, t.expires_at AS token_expires_at,
+      t.paused_at AS token_paused_at, t.revoked_at AS token_revoked_at
       FROM partner_applications a LEFT JOIN tokens t ON t.id = a.issued_token_id
       LEFT JOIN application_delivery d ON d.application_id = a.id
       LEFT JOIN application_verified_email v ON v.application_id = a.id
       LEFT JOIN application_legal_acceptance l ON l.application_id = a.id
       ORDER BY CASE a.status WHEN 'pending' THEN 0 ELSE 1 END, a.created_at DESC, a.id`),
-    duplicateApplication: db.prepare(`SELECT 1 FROM partner_applications WHERE status = 'pending' AND submitted_at > ?
-      AND lower(json_extract(submission, '$.contact_email')) = lower(?)
-      AND lower(json_extract(submission, '$.service')) = lower(?) LIMIT 1`),
+    matchingApplication: db.prepare(`SELECT a.status FROM partner_applications a
+      JOIN application_verified_email v ON v.application_id = a.id
+      LEFT JOIN tokens t ON t.id = a.issued_token_id
+      WHERE a.id != @ignoreId AND (
+        (@includePending = 1 AND a.status = 'pending' AND a.submitted_at > @cutoff)
+        OR (a.status = 'approved' AND t.id IS NOT NULL AND t.revoked_at IS NULL AND (t.expires_at IS NULL OR t.expires_at > @now))
+      ) AND application_mailbox(json_extract(a.submission, '$.contact_email')) = @mailbox
+      AND (application_name(json_extract(a.submission, '$.service')) = @service
+        OR (@website != '' AND application_website(json_extract(a.submission, '$.website')) = @website))
+      ORDER BY a.status LIMIT 1`),
     addPublicApplication: db.prepare(`INSERT INTO partner_applications
       (id, invitation_hash, invited_partner, created_at, expires_at, status, submission, submitted_at)
       VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)`),
@@ -235,10 +264,56 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
     revokeInvitation: db.prepare(`UPDATE partner_applications SET status = 'revoked', decided_at = ?
       WHERE id = ? AND status = 'invited' AND expires_at > ?`),
     queueApproval: db.prepare('INSERT INTO application_delivery (application_id) VALUES (?)'),
-    delivery: db.prepare(`SELECT d.*, a.submission, a.issued_token_id, c.details AS commercial_approval FROM application_delivery d
+    delivery: db.prepare(`SELECT d.*, a.submission, a.issued_token_id, c.details AS commercial_approval,
+      EXISTS(SELECT 1 FROM audit WHERE token_id = a.issued_token_id AND event = 'application_token_reissued') AS reissued
+      FROM application_delivery d
       JOIN partner_applications a ON a.id = d.application_id
       LEFT JOIN application_commercial_approval c ON c.application_id = a.id WHERE d.application_id = ?`),
     saveCommercialApproval: db.prepare('INSERT INTO application_commercial_approval VALUES (?, ?)'),
+    findRecoveryApplications: db.prepare(`SELECT a.id, t.id AS token_id, t.expires_at FROM partner_applications a
+      JOIN application_verified_email v ON v.application_id = a.id
+      JOIN application_delivery d ON d.application_id = a.id
+      JOIN tokens t ON t.id = a.issued_token_id
+      WHERE a.status = 'approved' AND t.revoked_at IS NULL AND t.paused_at IS NULL
+        AND (t.expires_at IS NULL OR t.expires_at > @now)
+        AND lower(json_extract(a.submission, '$.contact_email')) = @email
+        AND application_name(json_extract(a.submission, '$.service')) = @service
+      LIMIT 2`),
+    discardStaleRecovery: db.prepare(`DELETE FROM application_token_recovery WHERE token_id = @tokenId
+      AND (expires_at IS NULL OR expires_at <= @now OR (sent_at IS NULL AND attempts >= @attempts AND available_at <= @now))`),
+    addRecovery: db.prepare(`INSERT INTO application_token_recovery
+      (id, application_id, token_id, requested_at, available_at, claim_hash, claim_envelope, expires_at)
+      VALUES (@id, @applicationId, @tokenId, @now, @now, @claimHash, @claimEnvelope, @expiresAt)
+      ON CONFLICT(application_id) DO NOTHING`),
+    endTokenRecovery: db.prepare('DELETE FROM application_token_recovery WHERE token_id = ?'),
+    dueRecoveryMail: db.prepare(`SELECT r.id, r.attempts, r.claim_envelope,
+      MIN(r.expires_at, COALESCE(t.expires_at, r.expires_at)) AS expires_at,
+      json_extract(a.submission, '$.contact_email') AS recipient,
+      json_extract(a.submission, '$.service') AS service
+      FROM application_token_recovery r
+      JOIN partner_applications a ON a.id = r.application_id AND a.issued_token_id = r.token_id
+      JOIN tokens t ON t.id = r.token_id
+      WHERE r.sent_at IS NULL AND r.attempts < @attempts AND r.available_at <= @now
+        AND r.expires_at > @now AND t.revoked_at IS NULL AND t.paused_at IS NULL
+        AND (t.expires_at IS NULL OR t.expires_at > @now)
+      ORDER BY r.available_at LIMIT 1`),
+    leaseRecoveryMail: db.prepare(`UPDATE application_token_recovery SET lease = ?, available_at = ?, attempts = attempts + 1 WHERE id = ?`),
+    finishRecoveryMail: db.prepare(`UPDATE application_token_recovery SET lease = NULL, sent_at = ?, available_at = ?
+      WHERE id = ? AND lease = ?`),
+    claimRecovery: db.prepare(`SELECT r.application_id, r.token_id, r.sent_at FROM application_token_recovery r
+      JOIN partner_applications a ON a.id = r.application_id AND a.issued_token_id = r.token_id
+      WHERE r.claim_hash = ? AND r.expires_at > ? AND a.status = 'approved'`),
+    finishRecoveryClaim: db.prepare(`UPDATE application_delivery SET claim_hash = NULL, claim_envelope = NULL,
+      expires_at = NULL, sending_at = NULL, sent_at = ?, failed_at = NULL, claimed_at = ? WHERE application_id = ?`),
+    recoverableApplicationToken: db.prepare(`SELECT t.* FROM partner_applications a
+      JOIN application_verified_email v ON v.application_id = a.id
+      JOIN application_delivery d ON d.application_id = a.id
+      JOIN tokens t ON t.id = a.issued_token_id
+      WHERE a.id = ? AND t.id = ? AND a.status = 'approved' AND d.claimed_at IS NOT NULL
+        AND (d.sending_at IS NULL OR d.sending_at <= ?)`),
+    carryCurrentQuota: db.prepare(`INSERT INTO counters (token_id, window_ms, start_at, count)
+      SELECT @replacement, window_ms, start_at, count FROM counters WHERE token_id = @previous
+      AND ((window_ms = @minute AND start_at = @minuteStart) OR (window_ms = @day AND start_at = @dayStart))`),
     linkToken: db.prepare('INSERT INTO application_tokens (token_id, application_id) VALUES (?, ?)'),
     replaceApplicationToken: db.prepare('UPDATE partner_applications SET issued_token_id = ? WHERE issued_token_id = ? RETURNING id'),
     cancelUnclaimedLink: db.prepare(`UPDATE application_delivery SET claim_hash = NULL, claim_envelope = NULL,
@@ -340,11 +415,22 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
     return plaintext
   })
 
+  function matchingApplication(submission, now, { includePending = false, ignoreId = '' } = {}) {
+    return statements.matchingApplication.get({
+      now, cutoff: now - APPLICATION_RETENTION, includePending: Number(includePending), ignoreId,
+      mailbox: applicationMailbox(submission.contact_email),
+      service: applicationName(submission.service),
+      website: applicationWebsite(submission.website),
+    })?.status
+  }
+
   const approveApplication = db.transaction((id, values) => {
     const now = clock()
     const pending = statements.findPending.get(id, now - APPLICATION_RETENTION)
     if (!pending) return null
-    const { service, website, partner, commercial, commercial_details } = JSON.parse(pending.submission)
+    const submission = JSON.parse(pending.submission)
+    if (matchingApplication(submission, now, { ignoreId: id })) return { alreadyIssued: true }
+    const { service, website, partner, commercial, commercial_details } = submission
     if (commercial && (!pending.version || !commercial_details)) return { requiresAcceptance: true }
     if (commercial && !values.purpose) return { requiresPurpose: true }
     const result = createToken({ ...values, commercial })
@@ -381,32 +467,59 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
   }
 
   function submitPublicApplication(submission, now) {
-    if (statements.duplicateApplication.get(now - APPLICATION_RETENTION, submission.contact_email, submission.service)) return null
     const id = randomUUID()
     statements.addPublicApplication.run(id, 'public:' + id, submission.partner, now, now, JSON.stringify(submission), now)
     return id
   }
 
   const verificationHash = (id, code) => createHmac('sha256', tokenEncryptionKey).update(`application-otp:${id}:${code}`).digest('hex')
-  const submitVerifiedApplication = db.transaction((id, code, invitationHash, submission, version) => {
-    const now = clock()
+  function verifyApplicationEmail(id, code, invitationHash, email, now) {
     const row = statements.readVerification.get(id)
     if (!row || row.sent_at === null || row.used_at !== null || row.expires_at <= now || row.attempts >= 5
-        || row.invitation_hash !== invitationHash || row.email !== submission.contact_email) return 'invalid'
+        || row.invitation_hash !== invitationHash || row.email !== email) return false
     if (!timingSafeEqual(Buffer.from(row.code_hash, 'hex'), Buffer.from(verificationHash(id, code), 'hex'))) {
       statements.countVerificationAttempt.run(id)
-      return 'invalid'
+      return false
+    }
+    return true
+  }
+
+  const requestTokenRecovery = db.transaction(({ verificationId, verificationCode, email, service }) => {
+    const now = clock()
+    if (!verifyApplicationEmail(verificationId, verificationCode, recoveryVerificationContext, email, now)) return false
+    statements.consumeVerification.run(now, verificationId)
+    const matches = statements.findRecoveryApplications.all({ email, service: applicationName(service), now })
+    if (matches.length === 1) {
+      const [{ id: applicationId, token_id: tokenId, expires_at: tokenExpiry }] = matches
+      statements.discardStaleRecovery.run({ tokenId, now, attempts: maxSubmissionMailAttempts })
+      const id = randomUUID()
+      const code = secret()
+      if (statements.addRecovery.run({
+        id, applicationId, tokenId, now, expiresAt: Math.min(now + RECOVERY_LINK_LIFETIME, tokenExpiry ?? Infinity),
+        claimHash: hash(code), claimEnvelope: vault.seal('recovery:' + id, code),
+      }).changes) {
+        statements.audit.run(tokenId, 'application_recovery_requested', now)
+      }
+    }
+    return true
+  })
+
+  const submitVerifiedApplication = db.transaction((id, code, invitationHash, submission, version) => {
+    const now = clock()
+    if (!verifyApplicationEmail(id, code, invitationHash, submission.contact_email, now)) return 'invalid'
+    const existing = matchingApplication(submission, now, { includePending: true })
+    if (existing) {
+      statements.consumeVerification.run(now, id)
+      return 'already_' + existing
     }
     const applicationId = invitationHash
       ? statements.submitApplication.get(JSON.stringify(submission), now, invitationHash, now)?.id
       : submitPublicApplication(submission, now)
     if (invitationHash && !applicationId) return 'closed'
     statements.consumeVerification.run(now, id)
-    if (applicationId) {
-      statements.markEmailVerified.run(applicationId, now)
-      statements.acceptLegal.run(applicationId, version, now)
-      statements.queueSubmissionMail.run(applicationId, now, applicationId, now)
-    }
+    statements.markEmailVerified.run(applicationId, now)
+    statements.acceptLegal.run(applicationId, version, now)
+    statements.queueSubmissionMail.run(applicationId, now, applicationId, now)
     return 'pending'
   })
 
@@ -433,13 +546,25 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
     statements.startDelivery.run(hash(code), vault.seal('claim:' + id, code), expiresAt, now, id)
     return {
       status: 'ready', code, expiresAt, attempt: now, to: JSON.parse(row.submission).contact_email,
+      reissued: Boolean(row.reissued),
       commercialApproval: row.commercial_approval ? JSON.parse(row.commercial_approval) : null,
     }
   })
 
   const claimApplication = db.transaction((code) => {
     const now = clock()
-    const row = statements.claimDelivery.get(hash(code), now)
+    const claimHash = hash(code)
+    const recovery = statements.claimRecovery.get(claimHash, now)
+    if (recovery) {
+      const previous = statements.getToken.get(recovery.token_id)
+      if (!previous || status(previous, now) !== 'active') return null
+      const { token, plaintext } = rotateApplicationToken(previous, now)
+      statements.finishRecoveryClaim.run(recovery.sent_at, now, recovery.application_id)
+      statements.audit.run(token.id, 'application_token_self_reissued', now)
+      statements.audit.run(token.id, 'application_token_claimed', now)
+      return plaintext
+    }
+    const row = statements.claimDelivery.get(claimHash, now)
     if (!row) return null
     const token = statements.getToken.get(row.issued_token_id)
     if (!token || status(token, now) !== 'active') return null
@@ -464,11 +589,12 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
       else if (mail.attempts > 0) status = 'retrying'
       states[mail.audience] = { status, sent_at: mail.sent_at }
     }
-    return statements.listApplications.all().map(({ delivery_id, sending_at, failed_at, claimed_at, ...row }) => ({
+    return statements.listApplications.all().map(({ delivery_id, sending_at, failed_at, claimed_at, token_expires_at, token_paused_at, token_revoked_at, ...row }) => ({
       ...row,
       status: applicationStatus(row, now),
       submission: row.submission ? JSON.parse(row.submission) : null,
       submission_mail: mailByApplication.get(row.id) ?? null,
+      token_status: row.issued_token_id ? status({ expires_at: token_expires_at, paused_at: token_paused_at, revoked_at: token_revoked_at }, now) : null,
       delivery_status: delivery_id ? deliveryStatus({ ...row, sending_at, failed_at, claimed_at, sent_at: row.email_sent_at }, now) : null,
     }))
   }
@@ -482,6 +608,16 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
     return { ...row, lease, submission: JSON.parse(row.submission) }
   })
 
+  const claimRecoveryMail = db.transaction(() => {
+    const now = clock()
+    const row = statements.dueRecoveryMail.get({ attempts: maxSubmissionMailAttempts, now })
+    if (!row) return null
+    const lease = randomUUID()
+    statements.leaseRecoveryMail.run(lease, now + 2 * MINUTE, row.id)
+    const { claim_envelope, expires_at, ...job } = row
+    return { ...job, lease, code: vault.open('recovery:' + row.id, claim_envelope), expiresAt: expires_at }
+  })
+
   const edit = db.transaction((id, values) => {
     const row = statements.getToken.get(id)
     if (!row || row.revoked_at !== null) return null
@@ -491,24 +627,52 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
     return present(statements.getToken.get(id))
   })
 
+  function rotateToken(row, now) {
+    const replacement = createToken(row)
+    statements.revoke.run(now, row.id)
+    statements.endTokenRecovery.run(row.id)
+    statements.audit.run(row.id, 'rotated', now)
+    statements.audit.run(replacement.token.id, 'rotation_replacement', now)
+    const application = statements.replaceApplicationToken.get(replacement.token.id, row.id)
+    if (application) {
+      statements.linkToken.run(replacement.token.id, application.id)
+      statements.cancelUnclaimedLink.run(application.id)
+    }
+    return replacement
+  }
+
+  function rotateApplicationToken(row, now) {
+    const result = rotateToken(row, now)
+    statements.carryCurrentQuota.run({
+      replacement: result.token.id, previous: row.id, minute: MINUTE, day: DAY,
+      minuteStart: windowStart(MINUTE, now), dayStart: windowStart(DAY, now),
+    })
+    return result
+  }
+
+  const recoverApplicationToken = db.transaction((id, tokenId) => {
+    const now = clock()
+    const row = statements.recoverableApplicationToken.get(id, tokenId, now - 2 * MINUTE)
+    if (!row || status(row, now) !== 'active') return false
+    const { token } = rotateApplicationToken(row, now)
+    statements.deleteApplicationDelivery.run(id)
+    statements.queueApproval.run(id)
+    statements.audit.run(token.id, 'application_token_reissued', now)
+    return true
+  })
+
   const change = db.transaction((id, action) => {
     const row = statements.getToken.get(id)
     if (!row || row.revoked_at !== null) return null
     const now = clock()
     if (action === 'rotate') {
       if (status(row, now) !== 'active') return null
-      const replacement = createToken(row)
-      statements.revoke.run(now, id)
-      statements.audit.run(id, 'rotated', now)
-      statements.audit.run(replacement.token.id, 'rotation_replacement', now)
-      const application = statements.replaceApplicationToken.get(replacement.token.id, id)
-      if (application) {
-        statements.linkToken.run(replacement.token.id, application.id)
-        statements.cancelUnclaimedLink.run(application.id)
-      }
-      return replacement
+      return rotateToken(row, now)
     }
-    if (action === 'revoke') statements.revoke.run(now, id)
+    if (action === 'revoke') {
+      statements.revoke.run(now, id)
+      statements.endTokenRecovery.run(id)
+    }
     else statements.pause.run(action === 'pause' ? now : null, id)
     statements.audit.run(id, action === 'revoke' ? 'revoked' : action === 'pause' ? 'paused' : 'resumed', now)
     return { token: present(statements.getToken.get(id)) }
@@ -556,6 +720,9 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
     db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now)
     db.prepare('DELETE FROM login_attempts WHERE window_start < ?').run(now - DAY)
     db.prepare('DELETE FROM application_verification WHERE expires_at < ?').run(now - DAY)
+    db.prepare(`DELETE FROM application_token_recovery WHERE expires_at <= ?
+      OR (expires_at IS NULL AND requested_at <= ?) OR token_id IN
+      (SELECT id FROM tokens WHERE expires_at <= ?)`).run(now, now - RECOVERY_LINK_LIFETIME, now)
     db.prepare(`UPDATE application_delivery SET claim_hash = NULL, claim_envelope = NULL
       WHERE claim_hash IS NOT NULL AND expires_at <= ?`).run(now)
     const due = statements.expiredApplications.all({ cutoff: now - APPLICATION_RETENTION })
@@ -596,7 +763,7 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
   function overview() {
     const today = windowStart(DAY, clock())
     const start = today - DAY * 6
-    const tokens = statements.list.all(today).map(present)
+    const tokens = statements.list.all({ day: DAY, today }).map(present)
     const activity = db.prepare(`SELECT CAST(at / ? AS INTEGER) * ? AS day, SUM(charged) AS total,
       SUM(CASE WHEN status = 429 THEN 1 ELSE 0 END) AS limited FROM usage WHERE at >= ? GROUP BY day`).all(DAY, DAY, start)
     const series = Array.from({ length: 7 }, (_, index) => {
@@ -633,6 +800,13 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
     },
     markVerificationSent: (id) => statements.markVerificationSent.run(clock(), id),
     submitVerifiedApplication: (...args) => submitVerifiedApplication.immediate(...args),
+    requestTokenRecovery: (values) => requestTokenRecovery.immediate(values),
+    claimRecoveryMail: () => claimRecoveryMail.immediate(),
+    finishRecoveryMail(job, sent) {
+      const now = clock()
+      const retryDelay = submissionMailRetry[job.attempts] ?? 0
+      statements.finishRecoveryMail.run(sent ? now : null, now + (sent ? 0 : retryDelay), job.id, job.lease)
+    },
     claimSubmissionMail: () => claimSubmissionMail.immediate(),
     finishSubmissionMail(job, sent) {
       const now = clock()
@@ -653,6 +827,7 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
     },
     setMailPassword: (password) => statements.setMailPassword.run(vault.seal('gmail:approval', password)),
     approveApplication: (id, values) => approveApplication.immediate(id, values),
+    recoverApplicationToken: (id, tokenId) => recoverApplicationToken.immediate(id, tokenId),
     closeApplication: (id, state) => {
       const now = clock()
       return statements.closeApplication.run(state, now, id, now - APPLICATION_RETENTION).changes === 1

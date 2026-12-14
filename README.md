@@ -14,6 +14,8 @@ The BottleNeko developer portal provides a read-only public WS deck API, authent
 2. 完成人機與信箱驗證，閱讀條款並送出。申請人會收到收件確認，管理員也會收到待審通知。
 3. 核准後，以通知信的一次性連結領取 token。把 token 存入應用後端的密鑰設定，並用它解鎖 API 文件、下載 OpenAPI 或呼叫 API。
 
+同一已驗證信箱以相同的應用名稱或網址送件時，平台會顯示既有待審或已核准的狀態。遺失 token 時，可從網站頁尾進入[自助補發 token](https://developers.bottleneko.app/recover)，填寫原申請的應用名稱並驗證原聯絡信箱。平台會把一次性領取連結寄到原信箱，最長有效一小時。開發者確認領取時，舊 token 才會失效，新 token 沿用原權限、期限、配額及當期已用配額。管理台的 token 歷程會記錄自助換發。
+
 商用與非商用核准後皆可使用目前的全部牌組格式，商用仍依書面核准用途與條件使用。完整規範請參考 [服務條款](https://developers.bottleneko.app/legal/terms)、[API 使用規範](https://developers.bottleneko.app/legal/api-usage)及[隱私權政策](https://developers.bottleneko.app/legal/privacy)。
 
 ## API 快速參考
@@ -83,7 +85,7 @@ CHROME_CHANNEL=chromium npm run test:browser
 2. 在 WS 資料庫建立專用的 `developer_platform_reader` 登入角色，並由有讀取牌組權限的遷移角色套用 [WS 資料庫函式](deploy/ws-public-deck.sql)。讓平台角色只能連線、使用 `developer_api` schema 和執行函式。正式的 JSON 與 TXT 詳情也會向 BottleNeko WS API 取得並再次驗證可見性。
 3. 產生獨立的 `TOKEN_ENCRYPTION_KEY`，例 `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"`。部署或還原時沿用對應金鑰，並將密鑰和持久化 SQLite 備份分開保管。
 4. 在部署主機執行 `docker compose up -d --build`，並以受信任的 HTTPS 反向代理轉送至 `127.0.0.1:4174`。保留 `Host`、`Origin` 和 `Authorization`，並停用私密或動態路徑的快取。使用 Cloudflare 時，將 origin 限制為受信任的代理可存取，避免客戶端自行送入代理身分標頭。
-5. 進入管理台的「開發者申請 → Gmail 寄信設定」儲存 `bottleneko2021@gmail.com` 的 Google 應用程式密碼。Gmail 會寄信箱驗證、收件回覆、待審通知及核准領取。待審通知收件人由 `APPLICATION_REVIEW_EMAIL` 設定。驗證碼有效 10 分鐘，核准領取連結最長有效 72 小時。
+5. 進入管理台的「開發者申請 → Gmail 寄信設定」儲存 `bottleneko2021@gmail.com` 的 Google 應用程式密碼。Gmail 會寄信箱驗證、收件回覆、待審通知及 token 領取連結。新申請的待審通知收件人由 `APPLICATION_REVIEW_EMAIL` 設定。驗證碼有效 10 分鐘，初次核准的領取連結最長有效 72 小時，自助補發的領取連結最長有效一小時。
 6. 啟用匿名回饋的正式發佈時，將有 Issues 讀寫權限的 GitHub App 安裝在開發者平台儲存庫，並在環境設定 App ID、安裝 ID、slug 及 Base64 編碼私鑰。平台保存回饋後即用 Octokit 建立公開 Issue，暫時失敗會重試及去重。若使用原有 GitHub Actions 備援，停用 App 直連設定，部署 `FEEDBACK_SYNC_KEY` 到兩端後再重新啟用備援工作流程。
 
 管理台提供應用審核、配額及到期設定、token 換發、暫停、恢復和撤銷，以及用量和管理紀錄。開發者 token 使用摘要驗證，可查看的副本以 AES-256-GCM 加密。用量紀錄預設保留 30 天；申請資料依隱私政策處理，並綁定送出時的條款版本。平台管理工作階段由應用持有，登出即撤銷該次工作階段。

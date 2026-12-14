@@ -1,4 +1,5 @@
 import nodemailer from 'nodemailer'
+import { hash } from './security.mjs'
 
 export const applicationSender = 'bottleneko2021@gmail.com'
 
@@ -24,13 +25,24 @@ export function createApplicationMail({ createTransport = nodemailer.createTrans
   }
   return {
     verify: (password) => transport(password).verify(),
-    sendVerification: (password, { to, code }) => send(password, to, {
-      subject: 'BottleNeko 開發者申請驗證碼',
+    sendVerification: (password, { to, code, recovery }) => send(password, to, {
+      subject: recovery ? 'BottleNeko token 補發驗證碼' : 'BottleNeko 開發者申請驗證碼',
       text: [
-        '你的 BottleNeko 開發者申請驗證碼是 '+code+'。',
-        '請回到申請表輸入驗證碼再送出。驗證碼 10 分鐘內有效。',
-        '如果你沒有申請 BottleNeko 開發者 API，可以忽略這封信。',
+        '你的 BottleNeko ' + (recovery ? 'token 補發' : '開發者申請') + '驗證碼是 ' + code + '。',
+        '請回到表單輸入驗證碼再送出。驗證碼 10 分鐘內有效。',
+        '如果這項請求不是由你發出，可以忽略這封信。',
       ].join('\n\n'),
+    }),
+    sendRecovery: (password, { id, to, service, claimUrl, expiresAt }) => send(password, to, {
+      subject: 'BottleNeko API token 補發領取連結',
+      messageId: `<developer-recovery-${id}@developers.bottleneko.app>`,
+      text: [
+        '你已驗證「' + service + '」的原聯絡信箱。',
+        '請使用下方的一次性連結確認換發並領取新 token，有效至 ' + taipeiDateTime.format(expiresAt) + '（台灣時間）。',
+        claimUrl, '',
+        '成功領取時，舊 token 會立即失效。請把新 token 存到後端的密鑰設定。',
+        '如果這項請求不是由你發出，可以忽略這封信。',
+      ].join('\n'),
     }),
     sendSubmission(password, { id, to, audience, submission, submitted_at, version, reviewUrl }) {
       const owner = audience === 'owner'
@@ -57,10 +69,10 @@ export function createApplicationMail({ createTransport = nodemailer.createTrans
         ].join('\n'),
       })
     },
-    async send(password, { id, to, claimUrl, docsUrl, expiresAt, commercialApproval, legalUrl }) {
+    async send(password, { id, to, claimUrl, docsUrl, expiresAt, commercialApproval, legalUrl, reissued }) {
       const deadline = taipeiDateTime.format(expiresAt)
       const approval = commercialApproval
-      const permission = approval ? [
+      const permission = approval && !reissued ? [
         '', '貓罐子核准下列應用依書面範圍商用。',
         '核准對象為 ' + approval.partner + '，應用為「' + approval.service + '」。',
         ...(approval.website ? ['核准應用網址為 ' + approval.website] : []),
@@ -72,10 +84,11 @@ export function createApplicationMail({ createTransport = nodemailer.createTrans
         legalUrl,
       ] : []
       return send(password, to, {
-        subject: 'BottleNeko 開發者申請已核准',
-        messageId: `<developer-approval-${id}@developers.bottleneko.app>`,
+        subject: reissued ? 'BottleNeko API token 已換發' : 'BottleNeko 開發者申請已核准',
+        messageId: `<developer-token-${id}-${hash(claimUrl).slice(0, 24)}@developers.bottleneko.app>`,
         text: [
-          '你的 BottleNeko 開發者申請已核准。', ...permission, '',
+          reissued ? 'BottleNeko 已為原申請換發 API token，舊 token 已失效。' : '你的 BottleNeko 開發者申請已核准。',
+          ...permission, '',
           '請使用下方連結領取 API token。連結限用一次，有效至 '+deadline+'（台灣時間）。',
           claimUrl, '',
           '領取後請將 token 存放在後端的密鑰設定，並使用它開啟 API 文件。',

@@ -3,14 +3,16 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ClipboardList, Mail, Search, X } from '@lucide/vue'
 import AdminList from './AdminList.vue'
 import { dateTime, normalizedSearch, number, request } from './client.js'
+import { applicationMailbox, applicationWebsite } from '../shared/application-identity.mjs'
 
 const props = defineProps({ revision: Number })
 const emit = defineEmits(['approve', 'session-expired'])
 const statuses = { pending: '待審核', invited: '等候填寫', approved: '已核准', rejected: '已駁回', withdrawn: '已撤回', revoked: '邀請已撤銷', expired: '邀請已過期' }
-const decisions = { reject: '駁回', withdraw: '撤回結案', 'revoke-invitation': '撤銷邀請' }
+const decisions = { reject: '駁回', withdraw: '撤回結案', 'revoke-invitation': '撤銷邀請', reissue: '換發並寄送' }
 const mailStatuses = { queued: '待寄送', retrying: '等候重試', failed: '寄送失敗', sending: '寄送中', sent: '已寄出', claimed: '已領取', expired: '連結已過期' }
 const submissionMailLabels = { applicant: '申請人收件確認', owner: '管理員送件通知' }
 const canSendMail = (row) => ['queued', 'failed', 'expired'].includes(row?.delivery_status)
+const canReissue = (row) => row.delivery_status === 'claimed' && row.token_status === 'active' && row.email_verified_at != null
 const applications = ref([])
 const search = ref('')
 const filter = ref('')
@@ -35,8 +37,18 @@ const hasFilters = computed(() => Boolean(searchTerm.value || filter.value))
 const pendingCount = computed(() => applications.value.filter(({ status }) => status === 'pending').length)
 const filtered = computed(() => applications.value.filter(({ status, invited_partner, submission }) => {
   if (filter.value && status !== filter.value) return false
-  return !searchTerm.value || [invited_partner, submission?.partner, submission?.service].some((name) => name && normalizedSearch(name).includes(searchTerm.value))
+  return !searchTerm.value || [invited_partner, submission?.partner, submission?.service, submission?.contact_email, submission?.website]
+    .some((field) => field && normalizedSearch(field).includes(searchTerm.value))
 }))
+const relatedApplications = computed(() => {
+  const current = review.value
+  if (current?.status !== 'pending') return []
+  const mailbox = applicationMailbox(current.submission.contact_email)
+  const website = applicationWebsite(current.submission.website)
+  return applications.value.filter((row) => row.id !== current.id && row.submission
+    && (mailbox === applicationMailbox(row.submission.contact_email)
+      || (website && website === applicationWebsite(row.submission.website))))
+})
 const pageCount = computed(() => Math.max(1, Math.ceil(filtered.value.length / pageSize)))
 const rows = computed(() => filtered.value.slice((page.value - 1) * pageSize, page.value * pageSize))
 watch([search, filter], () => { page.value = 1 })
@@ -96,12 +108,15 @@ async function checkMailSettings() {
   finally { mailChecking.value = false }
 }
 
-async function sendNotice() {
+async function sendNotice(reissue = false) {
   const id = review.value.id
   busy.value = true
   modalError.value = ''
   try {
-    const result = await request(`/manage/applications/${id}/email`, { method: 'POST' })
+    const action = reissue ? 'reissue' : 'email'
+    const body = reissue ? { tokenId: review.value.issued_token_id } : undefined
+    const result = await request(`/manage/applications/${id}/${action}`, { method: 'POST', body })
+    confirmation.value = null
     await refresh()
     review.value = applications.value.find((row) => row.id === id) ?? review.value
     if (result.delivery === 'failed') modalError.value = 'Gmail 未確認寄送。請檢查寄信設定後再試。'
@@ -124,6 +139,7 @@ function approve(row) {
 
 async function decide() {
   if (!confirmation.value) return
+  if (confirmation.value === 'reissue') return sendNotice(true)
   busy.value = true
   modalError.value = ''
   try {
@@ -161,7 +177,7 @@ onMounted(refresh)
       <label>搜尋申請
         <span class="field-with-icon">
           <Search :size="17" aria-hidden="true" />
-          <input v-model="search" type="search" placeholder="開發者或應用名稱" autocomplete="off" spellcheck="false" />
+          <input v-model="search" type="search" placeholder="名稱、聯絡信箱或網址" autocomplete="off" spellcheck="false" />
         </span>
       </label>
       <label>狀態
@@ -214,20 +230,30 @@ onMounted(refresh)
         <div v-if="review.submission.commercial"><dt>商用與資料使用說明</dt><dd class="multiline">{{ review.submission.commercial_details }}</dd></div>
       </dl>
       <dl v-else class="application-details"><div><dt>邀請期限</dt><dd>{{ dateTime(review.expires_at) }}</dd></div></dl>
+      <section v-if="relatedApplications.length">
+        <p>有使用相同聯絡信箱或應用網址的申請，請先確認是否為同一應用。</p>
+        <ul>
+          <li v-for="row in relatedApplications" :key="row.id">
+            <button type="button" class="button subtle" @click="openReview(row)">{{ row.submission.service }} · {{ statuses[row.status] }} · {{ row.submission.contact_email }}</button>
+          </li>
+        </ul>
+      </section>
       <p v-if="review.token_prefix">已發放 <code>{{ review.token_prefix }}…</code></p>
       <p v-if="review.submission">條款同意紀錄 <span v-if="review.legal_version">{{ review.legal_version }} 版 · {{ dateTime(review.legal_accepted_at) }}</span><span v-else>無版本紀錄</span></p>
       <p v-if="review.commercial">已核准商用</p>
       <p v-for="(delivery, audience) in review.submission_mail" :key="audience">
         {{ submissionMailLabels[audience] }} · {{ mailStatuses[delivery.status] }}<span v-if="delivery.sent_at"> · {{ dateTime(delivery.sent_at) }}</span>
       </p>
-      <p v-if="review.delivery_status">核准通知 · {{ mailStatuses[review.delivery_status] }}<span v-if="review.email_sent_at"> · {{ dateTime(review.email_sent_at) }}</span></p>
-      <p v-if="confirmation" class="feedback error">{{ confirmation === 'withdraw' ? '請確認已收到申請人的撤回要求。結案後開始計算 90 天保存期限。' : '確定要' + decisions[confirmation] + '？' }}</p>
+      <p v-if="review.delivery_status">token 領取通知 · {{ mailStatuses[review.delivery_status] }}<span v-if="review.email_sent_at"> · {{ dateTime(review.email_sent_at) }}</span></p>
+      <p v-if="confirmation === 'reissue'" class="feedback error">請確認已收到原聯絡信箱的補發請求。確認後會立即停用舊 token，並寄出一次性領取連結給 {{ review.submission.contact_email }}。新 token 沿用原權限、期限與配額。</p>
+      <p v-else-if="confirmation" class="feedback error">{{ confirmation === 'withdraw' ? '請確認已收到申請人的撤回要求。結案後開始計算 90 天保存期限。' : '確定要' + decisions[confirmation] + '？' }}</p>
       <p v-if="modalError" class="feedback error" role="alert">{{ modalError }}</p>
       <footer class="modal-actions">
         <template v-if="confirmation"><button class="button secondary" :disabled="busy" @click="confirmation = null">取消</button><button class="button danger" :disabled="busy" @click="decide">確認{{ decisions[confirmation] }}</button></template>
         <template v-else-if="review.status === 'pending'"><button class="button secondary" @click="confirmation = 'withdraw'">撤回結案</button><button class="button secondary" @click="confirmation = 'reject'">駁回</button><button class="button primary" @click="approve(review)">核准並設定 token</button></template>
         <button v-else-if="review.status === 'invited'" class="button secondary" @click="confirmation = 'revoke-invitation'">撤銷邀請</button>
-        <template v-else-if="canSendMail(review)"><button class="button secondary" :disabled="busy" @click="review = null">關閉</button><button class="button primary" :disabled="busy || !mail?.configured" @click="sendNotice">{{ busy ? '寄送中…' : review.delivery_status === 'queued' ? '寄出通知' : '重寄通知' }}</button></template>
+        <template v-else-if="canReissue(review)"><button class="button secondary" :disabled="busy" @click="review = null">關閉</button><button class="button primary" :disabled="busy || !mail?.configured" @click="confirmation = 'reissue'">換發並寄送領取連結</button></template>
+        <template v-else-if="canSendMail(review)"><button class="button secondary" :disabled="busy" @click="review = null">關閉</button><button class="button primary" :disabled="busy || !mail?.configured" @click="sendNotice()">{{ busy ? '寄送中…' : review.delivery_status === 'queued' ? '寄出通知' : '重寄通知' }}</button></template>
         <button v-else class="button secondary" @click="review = null">關閉</button>
       </footer>
     </dialog>

@@ -6,15 +6,18 @@ import Admin from './Admin.vue'
 import { adminSection } from '../shared/admin-routes.mjs'
 import PartnerForm from './PartnerForm.vue'
 import ClaimToken from './ClaimToken.vue'
+import RecoverToken from './RecoverToken.vue'
 import Changelog from './Changelog.vue'
 import Feedback from './Feedback.vue'
 import { changelogPath } from '../shared/api-changelog.mjs'
 import { feedbackPath } from '../shared/feedback.mjs'
 import { legalDocuments } from '../shared/legal.mjs'
+import { recoveryPath, recoveryTitle } from '../shared/token-recovery.mjs'
 
 const page = location.pathname
 if (page === changelogPath) document.title = '版本紀錄｜BottleNeko 開發者平台'
 if (page === feedbackPath) document.title = '寫回饋｜BottleNeko 開發者平台'
+if (page === recoveryPath) document.title = recoveryTitle + '｜BottleNeko 開發者平台'
 </script>
 
 <template>
@@ -39,6 +42,7 @@ if (page === feedbackPath) document.title = '寫回饋｜BottleNeko 開發者平
     <Feedback v-else-if="page === feedbackPath" />
     <PartnerForm v-else-if="page === '/apply'" />
     <ClaimToken v-else-if="page === '/claim'" />
+    <RecoverToken v-else-if="page === recoveryPath" />
     <main v-else class="public-main">
       <section class="hero">
         <div class="hero-copy">
@@ -80,6 +84,7 @@ if (page === feedbackPath) document.title = '寫回饋｜BottleNeko 開發者平
     <footer class="public-footer">
       <span>BottleNeko 開發者平台</span>
       <a href="/docs/ai">AI 串接指南</a>
+      <a :href="recoveryPath" :aria-current="page === recoveryPath ? 'page' : undefined">{{ recoveryTitle }}</a>
       <a v-for="document in legalDocuments" :key="document.id" :href="'/legal/' + document.id">{{ document.title }}</a>
       <a href="https://bottleneko.app" target="_blank" rel="noopener noreferrer">BottleNeko 官網 <ArrowUpRight :size="15" /></a>
     </footer>

@@ -1,7 +1,7 @@
 import { operationPath } from '../shared/operation-path.mjs'
 
 const publicDeckBase = '/v2/ws/decks/{code}'
-export const developerApiVersion = '2.3.0'
+export const developerApiVersion = '2.3.1'
 export const deckFormats = ['json', 'txt', 'card']
 export const txtOptionNote = 'group、en、rare 僅於 format=txt 時生效。'
 export const batchDeckLimit = 10

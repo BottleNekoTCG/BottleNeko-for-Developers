@@ -3,6 +3,16 @@ export const changelogMarkdownPath = '/changelog.md'
 
 export const apiReleases = [
   {
+    version: '2.3.1',
+    date: '2026-12-14',
+    title: '防止重複申請與補發 token',
+    changes: [
+      '同一已驗證信箱送出相同應用名稱或網址時，會沿用待審申請或提示目前已有授權。',
+      '網站頁尾新增「自助補發 token」。開發者驗證原聯絡信箱後，可透過信中的一次性連結換發。領取新 token 時，舊 token 會失效，並沿用當期用量。',
+    ],
+    contractHash: '174ca3c5ff17937b02d1d1adb32f28992fe79d7a803f3b9d173e36178d55eb8a',
+  },
+  {
     version: '2.3.0',
     date: '2026-12-14',
     title: '補齊牌組 JSON 的基本卡片屬性',

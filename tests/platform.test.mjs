@@ -659,7 +659,9 @@ test('verified submissions send separate applicant and owner emails with applica
   await bothSent
   assert.equal((await submit(proof)).statusCode, 400)
   const duplicate = await verifiedSubmission(app, receivedCodes, application)
-  assert.equal((await submit(duplicate)).statusCode, 201)
+  const existing = await submit(duplicate)
+  assert.equal(existing.statusCode, 200)
+  assert.deepEqual(existing.json(), { status: 'already_pending' })
   assert.equal(envelope.length, 2)
   const [receipt, notice] = envelope
   assert.equal(receipt.to.address, application.contact_email)
@@ -679,6 +681,238 @@ test('verified submissions send separate applicant and owner emails with applica
   assert.equal(rows.length, 1)
   assert.equal(rows[0].submission_mail.applicant.status, 'sent')
   assert.equal(rows[0].submission_mail.owner.status, 'sent')
+})
+
+test('verified aliases and invitations cannot duplicate a pending or approved application', async (t) => {
+  let now = Date.UTC(2026, 11, 14, 4)
+  const codes = []
+  const app = await setup(t, { clock: () => now, applicationMail: {
+    async verify() {},
+    async sendVerification(_password, value) { codes.push(value) },
+    async send() {},
+  } })
+  const owner = await admin(app)
+  await configureGmail(owner)
+  async function apply(application, credential) {
+    const payload = await verifiedSubmission(app, codes, application, credential)
+    if (credential) return useInvite(app, credential, payload)
+    return app.inject({ method: 'POST', url: '/onboarding/application', headers: { origin }, payload })
+  }
+
+  const first = { ...applicationData, contact_email: 'pa.rtner+original@gmail.com' }
+  const alias = { ...first, contact_email: 'partner+second@googlemail.com' }
+  assert.equal((await apply(first)).statusCode, 201)
+  const original = (await owner('GET', '/manage/applications')).json().applications[0]
+  assert.deepEqual((await apply({ ...alias, service: 'Ｄｅｃｋ  ＩＮＴＥＧＲＡＴＩＯＮ', website: '' })).json(), { status: 'already_pending' })
+  const credential = await invite(owner)
+  const renamed = { ...alias, service: 'Deck importer', website: 'http://www.partner.example.test/?utm_source=example#home' }
+  assert.deepEqual((await apply(renamed, credential)).json(), { status: 'already_pending' })
+  assert.equal((await useInvite(app, credential)).json().status, 'invited')
+  assert.equal((await startVerification(app, alias.contact_email)).statusCode, 429)
+  now += 15 * 60_000
+
+  const approval = await owner('POST', `/manage/applications/${original.id}/approve`, defaultToken)
+  assert.equal(approval.statusCode, 201, approval.body)
+  const { token } = approval.json()
+  assert.deepEqual((await apply(renamed)).json(), { status: 'already_approved' })
+  assert.equal((await owner('POST', `/manage/tokens/${token.id}/pause`)).statusCode, 200)
+  assert.deepEqual((await apply(renamed)).json(), { status: 'already_approved' })
+  assert.equal((await apply({ ...alias, service: 'Other Deck App', website: 'https://partner.example.test/other' })).statusCode, 201)
+  assert.equal((await apply({ ...renamed, contact_email: 'another@example.test' })).statusCode, 201)
+  assert.equal((await owner('GET', '/manage/dashboard')).json().tokens.length, 1)
+  assert.equal((await owner('POST', `/manage/tokens/${token.id}/revoke`)).statusCode, 200)
+  now += 15 * 60_000
+  assert.equal((await apply(renamed, credential)).statusCode, 201)
+})
+
+test('approval rejects a historical duplicate inside the issuance transaction', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'bottleneko-duplicate-'))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const filename = join(folder, 'platform.sqlite')
+  const store = openStore(filename, { mode: 'test', retentionDays: 30, tokenEncryptionKey })
+  try {
+    function apply(submission) {
+      const proof = store.startEmailVerification({
+        challenge: randomUUID(), email: submission.contact_email, invitationHash: null, code: '123456',
+      })
+      store.markVerificationSent(proof.id)
+      assert.equal(store.submitVerifiedApplication(proof.id, '123456', null, submission, legalVersion), 'pending')
+      return store.listApplications().find((row) => row.submission.service === submission.service).id
+    }
+    const original = apply(applicationData)
+    const second = apply({ ...applicationData, service: 'Historical duplicate', website: '' })
+    const db = new Database(filename)
+    try {
+      db.prepare('UPDATE partner_applications SET submission = ? WHERE id = ?').run(JSON.stringify(applicationData), second)
+    } finally { db.close() }
+    assert.ok(store.approveApplication(original, defaultToken).token)
+    assert.deepEqual(store.approveApplication(second, defaultToken), { alreadyIssued: true })
+  } finally { store.close() }
+})
+
+test('lost token reissue is owner-only, preserves quota, and retries delivery without rotating twice', async (t) => {
+  const attempts = []
+  const codes = []
+  const app = await setup(t, {
+    clock: () => Date.UTC(2026, 11, 14, 4),
+    applicationMail: {
+      async verify() {},
+      async sendVerification(_password, value) { codes.push(value) },
+      async send(_password, value) {
+        attempts.push(value)
+        if (attempts.length === 2) throw new Error('simulated Gmail outage')
+      },
+    },
+  })
+  const owner = await admin(app)
+  await configureGmail(owner)
+  const post = (url, payload) => app.inject({ method: 'POST', url, headers: { origin }, payload })
+  const proof = await verifiedSubmission(app, codes, applicationData)
+  assert.equal((await post('/onboarding/application', proof)).statusCode, 201)
+  const { id } = (await owner('GET', '/manage/applications')).json().applications[0]
+  const path = '/manage/applications/' + id
+  const { token, plaintext } = (await owner('POST', path + '/approve', { ...defaultToken, contact: 'edited@example.test', minute_limit: 1 })).json()
+  const body = { tokenId: token.id }
+  assert.equal((await post(path + '/reissue', body)).statusCode, 401)
+  assert.equal((await owner('POST', path + '/reissue', body)).statusCode, 409)
+
+  const claim = (message) => post('/onboarding/claim', { code: new URL(message.claimUrl).hash.slice(1) })
+  assert.deepEqual((await claim(attempts[0])).json().token, plaintext)
+  const deckPath = '/v2/ws/decks/DEMO2026?format=card'
+  assert.equal((await fetchWith(app, plaintext, deckPath)).statusCode, 200)
+
+  const reissues = await Promise.all([owner('POST', path + '/reissue', body), owner('POST', path + '/reissue', body)])
+  assert.deepEqual(reissues.map(({ statusCode }) => statusCode).sort(), [200, 409])
+  assert.deepEqual(reissues.find(({ statusCode }) => statusCode === 200).json(), { delivery: 'failed' })
+  assert.equal((await fetchWith(app, plaintext, '/v1/docs')).statusCode, 401)
+  assert.equal((await claim(attempts[0])).statusCode, 404)
+  assert.equal((await owner('POST', path + '/email')).json().delivery, 'sent')
+  assert.equal(attempts[2].claimUrl, attempts[1].claimUrl)
+  assert.equal(attempts[2].to, applicationData.contact_email)
+  assert.equal(attempts[2].reissued, true)
+  const replacement = (await claim(attempts[2])).json().token
+  assert.notEqual(replacement, plaintext)
+  assert.equal((await claim(attempts[2])).statusCode, 404)
+  assert.equal((await fetchWith(app, replacement, '/v1/token/usage')).json().limits.perDay.used, 1)
+  assert.equal((await fetchWith(app, replacement, deckPath)).statusCode, 429)
+  assert.equal((await owner('GET', '/manage/dashboard')).json().tokens.filter(({ status }) => status === 'active').length, 1)
+})
+
+test('the mail transport identifies a reissued link separately from the original delivery', async () => {
+  const envelope = []
+  const smtp = createApplicationMail({
+    createTransport: () => ({
+      async sendMail(message) {
+        envelope.push(message)
+        return { accepted: [message.to.address], messageId: message.messageId }
+      },
+    }),
+  })
+  const original = {
+    id: randomUUID(), to: 'developer@example.test', expiresAt: Date.UTC(2026, 11, 16, 4),
+    claimUrl: origin + '/claim#first-fixture', docsUrl: origin + '/docs',
+  }
+  const replacement = { ...original, claimUrl: origin + '/claim#replacement-fixture', reissued: true }
+  await smtp.send('mail-fixture', original)
+  await smtp.send('mail-fixture', replacement)
+  await smtp.send('mail-fixture', replacement)
+  const [approved, reissued, retried] = envelope
+  assert.notEqual(approved.messageId, reissued.messageId)
+  assert.equal(reissued.messageId, retried.messageId)
+  assert.equal(reissued.subject, 'BottleNeko API token 已換發')
+  assert.match(reissued.text, /舊 token 已失效/)
+})
+
+test('self-service recovery verifies the original inbox and atomically rotates on one successful claim', async (t) => {
+  let now = Date.UTC(2026, 11, 14, 4)
+  const codes = []
+  const notifications = []
+  const approvals = []
+  const app = await setup(t, {
+    clock: () => now, applicationReviewEmail: 'owner@example.test',
+    applicationMail: {
+      async verify() {},
+      async sendVerification(_password, value) { codes.push(value) },
+      async send(_password, value) { approvals.push(value) },
+      async sendRecovery(_password, value) { notifications.push(value) },
+    },
+  })
+  const owner = await admin(app)
+  await configureGmail(owner)
+  const post = (url, payload) => app.inject({ method: 'POST', url, headers: { origin }, payload })
+  const signup = await verifiedSubmission(app, codes, applicationData)
+  assert.equal((await post('/onboarding/recovery', {
+    email: applicationData.contact_email, service: applicationData.service,
+    verificationId: signup.verificationId, verificationCode: signup.verificationCode,
+  })).statusCode, 400)
+  assert.equal((await post('/onboarding/application', signup)).statusCode, 201)
+  const getRecord = async () => (await owner('GET', '/manage/applications')).json().applications[0]
+  const path = '/manage/applications/' + (await getRecord()).id
+  const expiresAt = now + 24 * 60 * 60_000
+  const issued = (await owner('POST', path + '/approve', {
+    ...defaultToken, contact: 'admin-edited@example.test', expires_at: expiresAt, minute_limit: 1,
+  })).json()
+  assert.equal(issued.delivery, 'sent')
+  const { token, plaintext } = issued
+  const recoveryPath = '/onboarding/recovery'
+  async function proofFor(email = applicationData.contact_email, service = applicationData.service) {
+    const result = await post('/onboarding/verification', { email, challenge: await verificationProof(app), purpose: 'recovery' })
+    assert.equal(result.statusCode, 201, result.body)
+    assert.equal(codes.at(-1).recovery, true)
+    return { email, service, verificationId: result.json().verificationId, verificationCode: codes.at(-1).code }
+  }
+
+  const unrelated = await post(recoveryPath, await proofFor('unrelated@example.test'))
+  assert.equal(unrelated.statusCode, 202)
+  assert.equal(notifications.length, 0)
+  const proof = await proofFor()
+  assert.equal((await post('/onboarding/application', { ...signup, verificationId: proof.verificationId, verificationCode: proof.verificationCode })).statusCode, 400)
+  const received = await post(recoveryPath, proof)
+  assert.equal(received.statusCode, 202)
+  assert.deepEqual(received.json(), unrelated.json())
+  assert.equal((await post(recoveryPath, proof)).statusCode, 400)
+  assert.equal((await fetchWith(app, plaintext, '/v1/docs')).statusCode, 200)
+  assert.equal(notifications.length, 1)
+  const firstLink = notifications[0]
+  assert.equal(firstLink.to, applicationData.contact_email)
+  assert.equal(firstLink.expiresAt, now + 60 * 60_000)
+  assert.equal((await post(recoveryPath, await proofFor())).statusCode, 202)
+  assert.equal(notifications.length, 1)
+
+  const claim = (mail) => post('/onboarding/claim', { code: new URL(mail.claimUrl).hash.replace(/^#(?:recover:)?/, '') })
+  assert.equal((await owner('POST', `/manage/tokens/${token.id}/pause`)).statusCode, 200)
+  assert.equal((await claim(firstLink)).statusCode, 404)
+  assert.equal((await owner('POST', `/manage/tokens/${token.id}/resume`)).statusCode, 200)
+  const deckPath = '/v2/ws/decks/DEMO2026?format=card'
+  assert.equal((await fetchWith(app, plaintext, deckPath)).statusCode, 200)
+  const claims = await Promise.all([claim(firstLink), claim(firstLink)])
+  assert.deepEqual(claims.map(({ statusCode }) => statusCode).sort(), [200, 404])
+  const replacement = claims.find(({ statusCode }) => statusCode === 200).json().token
+  assert.notEqual(replacement, plaintext)
+  assert.equal((await claim(approvals[0])).statusCode, 404)
+  assert.equal((await fetchWith(app, plaintext, '/v1/docs')).statusCode, 401)
+  assert.equal((await fetchWith(app, replacement, '/v1/docs')).statusCode, 200)
+  const usage = (await fetchWith(app, replacement, '/v1/token/usage')).json()
+  assert.equal(usage.limits.perDay.used, 1)
+  assert.equal(usage.token.expiresAt, new Date(expiresAt).toISOString())
+  assert.equal((await fetchWith(app, replacement, deckPath)).statusCode, 429)
+  const replaced = (await owner('GET', '/manage/dashboard')).json().tokens.filter(({ status }) => status === 'active')
+  assert.equal(replaced.length, 1)
+  assert.equal(replaced[0].used_today, 1)
+  const audit = (await owner('GET', `/manage/tokens/${replaced[0].id}/history`)).json().events
+  assert.ok(audit.some(({ event }) => event === 'application_token_self_reissued'))
+
+  now += 15 * 60_000
+  assert.equal((await post(recoveryPath, await proofFor())).statusCode, 202)
+  const laterLink = notifications[1]
+  assert.notEqual(laterLink.claimUrl, firstLink.claimUrl)
+  now = laterLink.expiresAt
+  assert.equal((await claim(laterLink)).statusCode, 404)
+  assert.equal((await fetchWith(app, replacement, '/v1/docs')).statusCode, 200)
+  assert.equal((await post(recoveryPath, await proofFor())).statusCode, 202)
+  assert.equal(notifications.length, 3)
+  assert.equal((await owner('POST', `/manage/tokens/${replaced[0].id}/revoke`)).statusCode, 200)
+  assert.equal((await claim(notifications[2])).statusCode, 404)
 })
 
 test('submission mail retries a failed audience without resending one already delivered', () => {
@@ -718,7 +952,7 @@ test('application retention uses submission, closure and the last token end time
     const apply = (service) => {
       const proof = store.startEmailVerification({ challenge: service, email: applicationData.contact_email, invitationHash: null, code: '123456' })
       store.markVerificationSent(proof.id)
-      const result = store.submitVerifiedApplication(proof.id, '123456', null, { ...applicationData, service }, legalVersion)
+      const result = store.submitVerifiedApplication(proof.id, '123456', null, { ...applicationData, service, website: '' }, legalVersion)
       assert.equal(result, 'pending')
       return store.listApplications().find((row) => row.submission?.service === service).id
     }
@@ -798,8 +1032,8 @@ test('public application verifies human challenge and inbox before approval and 
     assert.equal((await post('/onboarding/application', { ...proof, verificationCode: invalidCode })).statusCode, 400)
     assert.equal((await post('/onboarding/application', { ...proof, application: { ...proof.application, contact_email: 'other@example.test' } })).statusCode, 400)
     const submitted = await post('/onboarding/application', proof)
-    assert.equal(submitted.statusCode, 201)
-    assert.deepEqual(submitted.json(), { status: 'pending' })
+    assert.equal(submitted.statusCode, email === applicationData.contact_email ? 201 : 200)
+    assert.deepEqual(submitted.json(), { status: email === applicationData.contact_email ? 'pending' : 'already_pending' })
     assert.equal((await post('/onboarding/application', proof)).statusCode, 400)
   }
   assert.equal((await app.inject({ url: '/manage/applications' })).statusCode, 401)

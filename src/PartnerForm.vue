@@ -1,24 +1,18 @@
 <script setup>
-import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { ArrowRight, ClipboardList, FileCheck2, LockKeyhole, ShieldCheck } from '@lucide/vue'
 import { dateTime, request } from './client.js'
 import { legalVersion } from '../shared/legal.mjs'
+import { recoveryPath, recoveryTitle } from '../shared/token-recovery.mjs'
+import EmailVerification from './EmailVerification.vue'
 
 const invite = /^#bn_inv_(?:live|test)_[A-Za-z0-9_-]{43}$/.test(location.hash) ? location.hash.slice(1) : ''
 const access = ref(null)
 const loading = ref(Boolean(invite))
 const busy = ref(false)
 const message = ref('')
-const mailAvailable = ref(null)
-const widgetReady = ref(false)
-const widget = ref(null)
-const emailInput = ref(null)
-const codeInput = ref(null)
-const challenge = ref('')
-const verificationId = ref('')
-const verificationCode = ref('')
+const proof = ref(null)
 const sending = ref(false)
-const verificationError = ref('')
 const accepted = ref(false)
 const legalPath = '/legal/' + legalVersion + '/'
 const form = reactive({
@@ -28,7 +22,9 @@ const form = reactive({
 
 const completed = computed(() => ({
   pending: { title: '申請已送出', detail: '收件確認與申請摘要會寄到你填寫的聯絡信箱。審核通過後，會另寄 token 領取連結。' },
-  approved: { title: '申請已核准', detail: '請查閱你的聯絡信箱，或聯絡 BottleNeko 管理員。' },
+  approved: { title: '申請已核准', detail: '請查閱原聯絡信箱的領取信。', support: true },
+  already_pending: { title: '這個應用已在審核中', detail: '審核通過後，領取連結會寄到原申請的聯絡信箱。' },
+  already_approved: { title: '這個應用已核准', detail: '請查閱原聯絡信箱的領取信。', support: true },
   rejected: { title: '申請已處理', detail: '如需進一步確認，請聯絡提供邀請的 BottleNeko 管理員。' },
   withdrawn: { title: '申請已撤回', detail: '若重新需要 API 存取權限，請填寫公開申請表。' },
 })[access.value?.status])
@@ -44,7 +40,7 @@ async function load() {
 }
 
 async function submit() {
-  if (!accepted.value || !verificationId.value || !/^\d{6}$/.test(verificationCode.value)) return
+  if (busy.value || sending.value || !accepted.value || !proof.value) return
   busy.value = true
   message.value = ''
   try {
@@ -52,8 +48,7 @@ async function submit() {
       method: 'POST',
       invitation: invite,
       body: {
-        verificationId: verificationId.value,
-        verificationCode: verificationCode.value,
+        ...proof.value,
         legalVersion,
         application: {
           ...form,
@@ -70,45 +65,7 @@ async function submit() {
   } finally { busy.value = false }
 }
 
-async function sendVerification() {
-  if (sending.value || !challenge.value || !emailInput.value?.reportValidity()) return
-  sending.value = true
-  verificationError.value = ''
-  try {
-    const result = await request('/onboarding/verification', {
-      method: 'POST', invitation: invite, body: { email: form.contact_email.trim(), challenge: challenge.value },
-    })
-    verificationId.value = result.verificationId
-    verificationCode.value = ''
-    await nextTick()
-    codeInput.value?.focus()
-  } catch (error) {
-    verificationError.value = error.retryAfter ? `${error.message} 請在 ${error.retryAfter} 秒後再試。` : error.message
-  } finally {
-    sending.value = false
-    challenge.value = ''
-    widget.value?.reset()
-  }
-}
-
-watch(() => form.contact_email, () => {
-  verificationId.value = ''
-  verificationCode.value = ''
-  verificationError.value = ''
-})
-
-onMounted(async () => {
-  await load()
-  if (completed.value || (invite && !access.value)) return
-  try {
-    const { available } = await request('/onboarding/verification')
-    mailAvailable.value = available
-    if (!available) return
-    await import('altcha')
-    await import('altcha/i18n/zh-tw')
-    widgetReady.value = true
-  } catch { verificationError.value = '暫時無法載入申請驗證，請重新整理後再試。' }
-})
+onMounted(load)
 </script>
 
 <template>
@@ -124,6 +81,7 @@ onMounted(async () => {
       <span class="feature-icon large mint"><FileCheck2 :size="27" /></span>
       <h1>{{ completed.title }}</h1>
       <p>{{ completed.detail }}</p>
+      <p v-if="completed.support"><a class="text-link" :href="recoveryPath">{{ recoveryTitle }}</a></p>
       <a class="completion-link text-link" href="/">返回 BottleNeko 開發者平台 <ArrowRight :size="16" /></a>
     </div>
     <div v-else class="partner-layout">
@@ -132,6 +90,7 @@ onMounted(async () => {
         <h1>開發者申請</h1>
         <p>提供你的聯絡資料、應用與預計用途，供 BottleNeko 審核 API 存取權限。</p>
         <div class="partner-note"><ShieldCheck :size="18" /><span v-if="invite">這份邀請可提交一次，有效至 {{ dateTime(access.expires_at) }}（台灣時間）。</span><span v-else>申請由管理員人工審核。核准後，領取連結會從 bottleneko2021@gmail.com 寄到你的聯絡信箱。</span></div>
+        <p>已開通但遺失 token？<a class="text-link" :href="recoveryPath">{{ recoveryTitle }}</a></p>
       </aside>
       <div class="surface partner-form">
         <section class="application-legal" aria-labelledby="collection-notice">
@@ -140,20 +99,7 @@ onMounted(async () => {
           <p>待審資料自申請日起保留 90 天。駁回或撤回自結案日起保留 90 天。已核准的資料自串接結束日起保留 1 年。</p>
           <p><a class="text-link" :href="legalPath + 'privacy'" target="_blank" rel="noopener noreferrer">查看完整個資告知及隱私權政策（另開分頁）</a></p>
         </section>
-        <section class="application-email">
-          <h2>聯絡信箱驗證</h2>
-          <label class="stack">聯絡信箱（必填）<input ref="emailInput" v-model="form.contact_email" :readonly="sending || busy" type="email" autocomplete="email" maxlength="160" required /></label>
-          <template v-if="mailAvailable">
-            <altcha-widget v-if="widgetReady" ref="widget" challenge="/onboarding/challenge" language="zh-tw" auto="off" @statechange="challenge = $event.detail.state === 'verified' ? $event.detail.payload : ''" @expired="challenge = ''" />
-            <button class="button secondary" type="button" :disabled="!challenge || sending || busy" @click="sendVerification">{{ sending ? '寄送中…' : verificationId ? '重新寄送驗證碼' : '寄出驗證碼' }}</button>
-          </template>
-          <p v-else-if="mailAvailable === false">申請驗證信目前無法寄送，請稍後再試。</p>
-          <div v-if="verificationId" class="stack">
-            <p role="status">已寄出驗證信，請查閱收件匣或垃圾郵件。驗證碼 10 分鐘內有效。</p>
-            <label class="stack">Email 驗證碼<input ref="codeInput" v-model.trim="verificationCode" form="developer-application" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required /></label>
-          </div>
-          <p v-if="verificationError" class="feedback error" role="alert">{{ verificationError }}</p>
-        </section>
+        <EmailVerification v-model:email="form.contact_email" v-model:proof="proof" v-model:sending="sending" form-id="developer-application" :invitation="invite" :busy="busy" />
         <form id="developer-application" @submit.prevent="submit">
           <section>
             <h2>開發者資料</h2>
@@ -188,7 +134,7 @@ onMounted(async () => {
             <label class="policy-checkbox"><input v-model="accepted" type="checkbox" required /> <span>我同意服務條款及 API 使用規範，並已閱讀隱私權政策與個資蒐集告知。</span></label>
           </section>
           <p v-if="message" class="feedback error" role="alert">{{ message }}</p>
-          <footer><button class="button primary" :disabled="busy || sending || !accepted || !verificationId || !/^\d{6}$/.test(verificationCode)">{{ busy ? '送出中…' : '驗證並提交申請' }} <ArrowRight :size="16" /></button></footer>
+          <footer><button class="button primary" :disabled="busy || sending || !accepted || !proof">{{ busy ? '送出中…' : '驗證並提交申請' }} <ArrowRight :size="16" /></button></footer>
         </form>
       </div>
     </div>

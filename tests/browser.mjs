@@ -10,6 +10,7 @@ const port = 43197
 const url = `http://127.0.0.1:${port}`
 const delivered = []
 const submissionMail = []
+const recoveryMail = []
 const verificationMail = []
 const feedbackSyncKey = secret()
 const app = await buildApp({
@@ -31,6 +32,10 @@ const app = await buildApp({
     async sendSubmission(password, delivery) {
       assert.equal(password, 'abcdefghijklmnop')
       submissionMail.push(delivery)
+    },
+    async sendRecovery(password, delivery) {
+      assert.equal(password, 'abcdefghijklmnop')
+      recoveryMail.push(delivery)
     },
   },
 })
@@ -198,6 +203,7 @@ try {
   assert.ok(await partner.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
   const sendCode = partner.getByRole('button', { name: '寄出驗證碼' })
   const submit = partner.getByRole('button', { name: '驗證並提交申請' })
+  await expect(partner.locator('main').getByRole('link', { name: '自助補發 token' })).toHaveAttribute('href', '/recover')
   await expect(partner.getByRole('heading', { name: '個人資料蒐集告知' })).toBeVisible()
   const privacyLink = partner.getByRole('link', { name: /查看完整個資告知/ })
   const policy = await partner.request.get(new URL(await privacyLink.getAttribute('href'), partner.url()).href)
@@ -272,6 +278,7 @@ try {
   await partner.reload()
   await partner.getByRole('button', { name: '確認領取' }).click()
   await expect(partner.getByRole('alert')).toContainText('領取連結已使用或失效')
+  await expect(partner.locator('main').getByRole('link', { name: '自助補發 token' })).toBeVisible()
   await partner.goto(url + '/docs')
   await partner.getByLabel('開發者 token').fill(issued)
   await partner.getByRole('button', { name: '驗證並開啟文件' }).click()
@@ -457,6 +464,37 @@ try {
   await nav.goto(url + '/admin#tokens')
   await expect(nav).toHaveURL(url + '/admin/tokens')
 
+  await partner.setViewportSize({ width: 320, height: 760 })
+  await partner.goto(url)
+  await partner.locator('.public-footer').getByRole('link', { name: '自助補發 token' }).click()
+  await expect(partner).toHaveURL(url + '/recover')
+  await expect(partner.getByRole('heading', { name: '自助補發 token' })).toBeVisible()
+  assert.ok(await fitsViewport(partner), '320px token recovery')
+  await partner.getByLabel('原聯絡信箱').fill('contact@example.test')
+  await partner.getByLabel('原申請的應用名稱').fill('開發者匯入')
+  const submitRecovery = partner.getByRole('button', { name: '送出補發請求' })
+  await expect(submitRecovery).toBeDisabled()
+  await partner.locator('altcha-widget').getByRole('checkbox').click()
+  await partner.getByRole('button', { name: '寄出驗證碼' }).click()
+  await expect(partner.getByText('已寄出驗證信', { exact: false })).toBeVisible()
+  assert.equal(verificationMail.at(-1).recovery, true)
+  await partner.getByLabel('Email 驗證碼').fill(verificationMail.at(-1).code)
+  await submitRecovery.click()
+  await expect(partner.getByRole('heading', { name: '請查看原聯絡信箱' })).toBeVisible()
+  await expect.poll(() => recoveryMail.length).toBe(1)
+  assert.equal(recoveryMail[0].to, 'contact@example.test')
+  assert.equal(recoveryMail[0].service, '開發者匯入')
+  assert.equal(submissionMail.length, 2)
+  await partner.goto(recoveryMail[0].claimUrl)
+  await expect(partner.getByRole('heading', { name: '確認換發 API token' })).toBeVisible()
+  assert.equal((await app.inject({ url: '/v1/token/usage', headers: { authorization: 'Bearer ' + issued } })).statusCode, 200)
+  await partner.getByRole('button', { name: '確認換發並領取' }).click()
+  await expect(partner.getByLabel('API token')).toBeVisible()
+  const replacement = await partner.getByLabel('API token').inputValue()
+  assert.match(replacement, /^bn_test_/)
+  assert.notEqual(replacement, issued)
+  assert.equal((await app.inject({ url: '/v1/token/usage', headers: { authorization: 'Bearer ' + issued } })).statusCode, 401)
+
   const pwa = await browser.newPage({ viewport: { width: 320, height: 760 } })
   await pwa.goto(url)
   for (const width of [320, 393, 768, 1024]) {
@@ -521,6 +559,7 @@ try {
     ['/docs/ai', 'AI 串接指南'],
     ['/apply', '開發者申請'],
     ['/claim', '領取 API token'],
+    ['/recover', '自助補發 token'],
     ['/admin', '管理員登入'],
   ]
   for (const [path, heading] of publicScreens) {

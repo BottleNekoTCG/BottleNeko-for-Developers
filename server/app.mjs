@@ -9,7 +9,7 @@ import { batchDeckLimit, deckCodePattern, deckFormats, developerApiVersion, docu
 import { discoveryHeaders, machineChangelog, machineGuide, publicAiIndex, publicAiPage, publicApiCatalog } from './machine-docs.mjs'
 import { createBottleNekoMcp } from './mcp.mjs'
 import { adminRoutes } from '../shared/admin-routes.mjs'
-import { openStore } from './store.mjs'
+import { openStore, recoveryVerificationContext } from './store.mjs'
 import { applicationSender } from './application-mail.mjs'
 import { applicationChallenge } from './application-challenge.mjs'
 import { legalPages } from './legal.mjs'
@@ -17,8 +17,10 @@ import { legalVersion } from '../shared/legal.mjs'
 import { changelogMarkdownPath, changelogPath } from '../shared/api-changelog.mjs'
 import { feedbackPath, feedbackRepository, feedbackTypes } from '../shared/feedback.mjs'
 import { feedbackPublisher } from './feedback-publisher.mjs'
+import { applicationMailbox } from '../shared/application-identity.mjs'
+import { recoveryClaimPrefix, recoveryPath } from '../shared/token-recovery.mjs'
 
-const paths = ['/', '/docs', changelogPath, feedbackPath, '/apply', '/claim', ...Object.values(adminRoutes)]
+const paths = ['/', '/docs', changelogPath, feedbackPath, '/apply', '/claim', recoveryPath, ...Object.values(adminRoutes)]
 const batchConcurrency = 4
 const daySeconds = 24 * 60 * 60
 const adminSessionLifetime = 400 * daySeconds
@@ -34,6 +36,7 @@ const pwaFiles = {
 const loginSchema = z.object({ password: z.string().min(1).max(256) }).strict()
 const firebaseProofSchema = z.object({ idToken: z.string().max(16_384).regex(/^[\w-]+\.[\w-]+\.[\w-]+$/) }).strict()
 const claimSchema = z.object({ code: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict()
+const reissueSchema = z.object({ tokenId: z.uuid() }).strict()
 const mailSetupSchema = z.object({
   appPassword: z.string().transform((value) => value.replace(/\s/g, '')).pipe(z.string().regex(/^[a-zA-Z0-9]{16}$/)),
 }).strict()
@@ -67,10 +70,16 @@ const applicationSchema = z.object({
   commercial: z.boolean().default(false),
   commercial_details: z.string().trim().max(1000).optional(),
 }).strict()
-const sendVerificationSchema = z.object({ email: applicationEmail, challenge: z.string().min(1).max(4096) }).strict()
+const sendVerificationSchema = z.object({
+  email: applicationEmail, challenge: z.string().min(1).max(4096), purpose: z.literal('recovery').optional(),
+}).strict()
+const verificationProof = { verificationId: z.uuid(), verificationCode: z.string().regex(/^\d{6}$/) }
 const submitApplicationSchema = z.object({
-  application: applicationSchema, verificationId: z.uuid(), verificationCode: z.string().regex(/^\d{6}$/),
+  application: applicationSchema, ...verificationProof,
   legalVersion: z.string().max(32).optional(),
+}).strict()
+const requestRecoverySchema = z.object({
+  email: applicationEmail, service: applicationSchema.shape.service, ...verificationProof,
 }).strict()
 const usageSchema = z.object({
   id: z.uuid().optional(),
@@ -130,7 +139,7 @@ export async function buildApp(config) {
   app.decorateRequest('session', null)
   app.addHook('onReady', async () => {
     publisher?.start()
-    if (!applicationMail?.sendSubmission) return
+    if (!applicationMail?.sendSubmission && !applicationMail?.sendRecovery) return
     submissionMailTimer = setInterval(kickSubmissionMail, 30_000).unref()
     kickSubmissionMail()
   })
@@ -320,7 +329,7 @@ export async function buildApp(config) {
   const mailReady = () => Boolean(applicationMail && store.hasMailPassword())
 
   function kickSubmissionMail() {
-    if (!applicationMail?.sendSubmission || submissionMailerClosing || submissionMailRun) return
+    if ((!applicationMail?.sendSubmission && !applicationMail?.sendRecovery) || submissionMailerClosing || submissionMailRun) return
     submissionMailRun = drainSubmissionMail().catch(() => {
       app.log.error('Application submission mail queue failed')
     }).finally(() => { submissionMailRun = undefined })
@@ -329,7 +338,22 @@ export async function buildApp(config) {
   async function drainSubmissionMail() {
     if (!mailReady()) return
     for (let index = 0; index < 12 && !submissionMailerClosing; index++) {
-      const job = store.claimSubmissionMail()
+      const recovery = applicationMail.sendRecovery ? store.claimRecoveryMail() : null
+      if (recovery) {
+        let sent = false
+        try {
+          await applicationMail.sendRecovery(store.readMailPassword(), {
+            id: recovery.id, to: recovery.recipient, service: recovery.service, expiresAt: recovery.expiresAt,
+            claimUrl: `${origin}/claim#${recoveryClaimPrefix}${recovery.code}`,
+          })
+          sent = true
+        } catch {
+          app.log.warn('Token recovery request email was not confirmed by Gmail')
+        }
+        store.finishRecoveryMail(recovery, sent)
+        continue
+      }
+      const job = applicationMail.sendSubmission ? store.claimSubmissionMail() : null
       if (!job) return
       let sent = false
       try {
@@ -353,6 +377,7 @@ export async function buildApp(config) {
     try {
       await applicationMail.send(store.readMailPassword(), {
         id, to: delivery.to, expiresAt: delivery.expiresAt,
+        reissued: delivery.reissued,
         claimUrl: `${origin}/claim#${delivery.code}`,
         docsUrl: `${origin}/docs`,
         commercialApproval: delivery.commercialApproval,
@@ -488,6 +513,7 @@ export async function buildApp(config) {
     if (data.expires_at !== null && data.expires_at <= clock()) return error(reply, 400, 'INVALID_EXPIRY', '到期時間必須在未來。')
     const result = store.approveApplication(request.params.id, data)
     if (!result) return error(reply, 409, 'APPLICATION_UNAVAILABLE', '這筆申請已處理或尚未提交。')
+    if (result.alreadyIssued) return error(reply, 409, 'APPLICATION_TOKEN_ALREADY_ISSUED', '這個應用已有有效或暫停中的 token。請查閱原申請，並確認是否需要換發。')
     if (result.requiresPurpose) return error(reply, 400, 'COMMERCIAL_PURPOSE_REQUIRED', '請填寫要在書面通知列明的商用核准用途。')
     if (result.requiresAcceptance) return error(reply, 400, 'LEGAL_ACCEPTANCE_REQUIRED', '請先請申請人重送已同意條款的申請。')
     const delivery = await deliverApproval(request.params.id, request.log)
@@ -497,6 +523,16 @@ export async function buildApp(config) {
     if (!applicationMail || !store.hasMailPassword()) return error(reply, 503, 'MAIL_UNAVAILABLE', '請先完成 Gmail 寄信設定。')
     const delivery = await deliverApproval(request.params.id, request.log)
     if (delivery === 'unavailable') return error(reply, 409, 'DELIVERY_UNAVAILABLE', '找不到可寄送的核准通知，或 token 已經失效。')
+    return { delivery }
+  })
+  app.post('/manage/applications/:id/reissue', { preHandler: admin }, async (request, reply) => {
+    const data = validate(reissueSchema, request.body, reply)
+    if (!data) return
+    if (!mailReady()) return error(reply, 503, 'MAIL_UNAVAILABLE', '請先完成 Gmail 寄信設定。')
+    if (!store.recoverApplicationToken(request.params.id, data.tokenId)) {
+      return error(reply, 409, 'REISSUE_UNAVAILABLE', '目前無法換發。請重新整理，確認 token 仍可使用且已有領取紀錄。')
+    }
+    const delivery = await deliverApproval(request.params.id, request.log)
     return { delivery }
   })
   app.get('/onboarding/application', { exposeHeadRoute: false }, async (request, reply) => {
@@ -520,10 +556,11 @@ export async function buildApp(config) {
     return botProtection.issue()
   })
   app.post('/onboarding/verification', { preHandler: sameOrigin }, async (request, reply) => {
-    const access = pendingInvitation(request, reply)
-    if (!access) return
     const payload = validate(sendVerificationSchema, request.body, reply)
     if (!payload) return
+    const recovery = payload.purpose === 'recovery'
+    const access = recovery ? { invitationHash: recoveryVerificationContext } : pendingInvitation(request, reply)
+    if (!access) return
     if (!mailReady()) return error(reply, 503, 'MAIL_UNAVAILABLE', '申請驗證信暫時無法寄出，請稍後再試。')
     if (limitPublic(request, reply, 'application-code-ip', 12)) return
     const challenge = await botProtection.verify(payload.challenge)
@@ -531,9 +568,9 @@ export async function buildApp(config) {
     const code = randomInt(1_000_000).toString().padStart(6, '0')
     const result = store.startEmailVerification({ challenge, email: payload.email, invitationHash: access.invitationHash, code })
     if (!result) return error(reply, 400, 'CHALLENGE_INVALID', '請重新完成人機驗證。')
-    const recipient = payload.email.replace(/^([^@]+)@(gmail|googlemail)\.com$/, (_email, local) => local.split('+')[0].replaceAll('.', '') + '@gmail.com')
+    const recipient = applicationMailbox(payload.email)
     if (limit(reply, 'application-code-email:' + recipient, 3) || limit(reply, 'application-code-global', 100, 86_400_000)) return
-    try { await applicationMail.sendVerification(store.readMailPassword(), { to: payload.email, code }) }
+    try { await applicationMail.sendVerification(store.readMailPassword(), { to: payload.email, code, recovery }) }
     catch {
       request.log.warn('Application verification email was not confirmed by Gmail')
       return error(reply, 503, 'MAIL_UNAVAILABLE', 'Gmail 暫時無法寄出驗證信，請稍後重試。')
@@ -559,15 +596,29 @@ export async function buildApp(config) {
     if (outcome === 'closed') {
       return error(reply, 409, 'INVITATION_UNAVAILABLE', '邀請已使用或失效，請重新載入頁面。')
     }
+    if (outcome !== 'pending') return { status: outcome }
     kickSubmissionMail()
     return reply.code(201).send({ status: 'pending' })
+  })
+  app.post('/onboarding/recovery', { preHandler: sameOrigin }, async (request, reply) => {
+    const payload = validate(requestRecoverySchema, request.body, reply)
+    if (!payload) return
+    if (!mailReady() || !applicationMail.sendRecovery) {
+      return error(reply, 503, 'MAIL_UNAVAILABLE', '補發領取信暫時無法寄出，請稍後再試。')
+    }
+    if (limitPublic(request, reply, 'application-recovery', 12)) return
+    if (!store.requestTokenRecovery(payload)) {
+      return error(reply, 400, 'EMAIL_CODE_INVALID', '驗證碼錯誤、已失效或不符合此信箱。請檢查驗證碼，或重新寄送。')
+    }
+    kickSubmissionMail()
+    return reply.code(202).send({ status: 'received' })
   })
   app.post('/onboarding/claim', { preHandler: sameOrigin }, async (request, reply) => {
     if (limitPublic(request, reply, 'application-claim')) return
     const payload = validate(claimSchema, request.body, reply)
     if (!payload) return
     const token = store.claimApplication(payload.code)
-    if (!token) return error(reply, 404, 'CLAIM_UNAVAILABLE', '領取連結已使用或失效。請聯絡 BottleNeko 管理員。')
+    if (!token) return error(reply, 404, 'CLAIM_UNAVAILABLE', '領取連結已使用或失效。可從平台自助補發。')
     return { token }
   })
   app.get('/manage/usage', { preHandler: admin }, async (request, reply) => {
@@ -728,7 +779,7 @@ export async function buildApp(config) {
     for (const path of paths) {
       app.get(path, async (_request, reply) => {
         if (path === '/' || path === '/docs') reply.header('Link', discoveryLinks)
-        if (path === '/apply' || path === feedbackPath) reply.header('Content-Security-Policy', csp + "; worker-src 'self' blob:")
+        if (path === '/apply' || path === recoveryPath || path === feedbackPath) reply.header('Content-Security-Policy', csp + "; worker-src 'self' blob:")
         if (firebaseOwner && Object.values(adminRoutes).includes(path)) {
           reply.header('Content-Security-Policy', adminCsp)
           reply.header('Referrer-Policy', 'strict-origin-when-cross-origin')

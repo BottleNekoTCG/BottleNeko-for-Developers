@@ -2,8 +2,11 @@
 import { onMounted, onUnmounted, ref } from 'vue'
 import { ArrowRight, Check, Clipboard, KeyRound } from '@lucide/vue'
 import { copyText, request } from './client.js'
+import { recoveryClaimPrefix, recoveryPath, recoveryTitle } from '../shared/token-recovery.mjs'
 
-const code = ref(location.hash.slice(1))
+const fragment = location.hash.slice(1)
+const recovery = fragment.startsWith(recoveryClaimPrefix)
+const code = ref(recovery ? fragment.slice(recoveryClaimPrefix.length) : fragment)
 const token = ref('')
 const errorMessage = ref('')
 const busy = ref(false)
@@ -43,10 +46,10 @@ onUnmounted(() => window.removeEventListener('pagehide', clear))
   <main class="public-main docs-lock">
     <section class="lock-card">
       <span class="feature-icon large" :class="{ mint: token }"><Check v-if="token" :size="24" /><KeyRound v-else :size="24" /></span>
-      <h1>{{ token ? '已領取 API token' : '領取 API token' }}</h1>
+      <h1>{{ token ? '已領取 API token' : recovery ? '確認換發 API token' : '領取 API token' }}</h1>
       <p v-if="token">請先複製 token 並存入後端的密鑰設定。離開畫面後，這組 token 不會再次顯示。</p>
-      <p v-else-if="validLink && code">此連結只能領取一次。準備好儲存 token 後再繼續。</p>
-      <p v-else>請使用核准通知信中的領取連結，或聯絡 BottleNeko 管理員。</p>
+      <p v-else-if="validLink && code">{{ recovery ? '成功領取新 token 時，舊 token 會立即失效。請準備好儲存新 token 並更新串接設定。' : '此連結只能領取一次。準備好儲存 token 後再繼續。' }}</p>
+      <p v-else>請使用核准或換發通知中的一次性領取連結。</p>
       <div v-if="token" class="stack article-actions">
         <label class="stack">API token<input ref="tokenField" :value="token" class="mono" readonly @focus="$event.target.select()" /></label>
         <div class="heading-actions">
@@ -54,8 +57,9 @@ onUnmounted(() => window.removeEventListener('pagehide', clear))
           <a class="button secondary" href="/docs">開啟 API 文件 <ArrowRight :size="16" /></a>
         </div>
       </div>
-      <button v-else-if="validLink && code" class="button primary article-actions" :disabled="busy" @click="claim">{{ busy ? '領取中…' : '確認領取' }} <ArrowRight :size="16" /></button>
+      <button v-else-if="validLink && code" class="button primary article-actions" :disabled="busy" @click="claim">{{ busy ? '領取中…' : recovery ? '確認換發並領取' : '確認領取' }} <ArrowRight :size="16" /></button>
       <p v-if="errorMessage" class="feedback error" role="alert">{{ errorMessage }}</p>
+      <p v-if="!token && (!validLink || !code || errorMessage)">若連結已失效或 token 遺失，可以<a class="text-link" :href="recoveryPath">{{ recoveryTitle }}</a>。</p>
     </section>
   </main>
 </template>
