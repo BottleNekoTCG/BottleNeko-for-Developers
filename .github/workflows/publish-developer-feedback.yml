@@ -36,6 +36,7 @@ jobs:
           }
           const platform = 'https://developers.bottleneko.app/internal/feedback'
           const issues = 'https://api.github.com/repos/' + GITHUB_REPOSITORY + '/issues'
+          const botLogins = new Set(['github-actions[bot]', 'bottleneko-developer-feedback[bot]'])
 
           async function json(url, token, { method = 'GET', body, github = false } = {}) {
             const response = await fetch(url, {
@@ -58,13 +59,14 @@ jobs:
           async function findPublished(item, marker) {
             if (item.attempts === 1) return undefined
             const query = new URLSearchParams({
-              state: 'all', creator: 'github-actions[bot]', per_page: '100',
+              state: 'all', per_page: '100',
               since: new Date(item.created_at).toISOString(),
             })
             for (let page = 1; ; page++) {
               query.set('page', String(page))
               const matches = await github('?' + query.toString())
-              const existing = matches.find((issue) => !issue.pull_request && issue.body?.trimEnd().endsWith(marker))
+              const existing = matches.find((issue) =>
+                !issue.pull_request && botLogins.has(issue.user?.login) && issue.body?.trimEnd().endsWith(marker))
               if (existing || matches.length < 100) return existing
             }
           }
