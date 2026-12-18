@@ -1,0 +1,22 @@
+{
+  "GET /api/ws/decks/{code}": "af65c1c4a74045cdd479c5c552123e797425f48739f6134d83ea06970579ebad",
+  "POST /api/ws/decks/batch": "66f1b65cad759891b3dc3466b1691f479f828ee0972c52678b4814e14b2efb29",
+  "GET /api/token/usage": "08c29d5f3a13e5bf146a84c3aa883f72842f1f622b0372e57d97d3b71d00e3f8",
+  "GET /.well-known/openid-configuration": "a403de3a8ea8f31fe1ddac26ee96b8d366a582c6088a45564541c06a2a8e61ba",
+  "GET /oauth/jwks": "d27de2f97c0a2a0f2ad85541f3ff6093ada9e1833cfc87a504d7aa21f0c31201",
+  "GET /oauth/authorize": "f3fa61e1ab2be86312006e826742a43aeff519d7492f45764cf0ea0c7eac951d",
+  "POST /oauth/token": "4a463ddb730070068231a1e6585ce5ccf9798e2af3b30d6caa943230923d3c85",
+  "GET /oauth/popup/{id}": "c9cebef238b673d29efe1ca7dc1945936cc4f363954464392b584ff4678aea72",
+  "GET /sdk.js": "ce53ccb035d350e13752fb3bc330db9ff3f108f1348fe50ba5ed2f5ff059417b",
+  "GET /api/ws/me/decks": "77ec9b63f5fd429c06c8dd49d303c10970ca928dc944e866e1ee2b245c84c63b",
+  "GET /api/developer": "a2eb810b643a13497f1366cfedbbef505658321af1fa12e3df464cfc1db0d796",
+  "POST /api/developer/sdk": "8b95948569b28a8331ec9bdf1a9a65687019da766492239d955630d7f0c6f4a6",
+  "securitySchemes/Token": "b04638edc8e73d7eb79dadc1558e354997b8e6326d9350e93875424313f3820e",
+  "securitySchemes/AccountAccess": "3acceba58e96032665828fda2fcb1da904e9c018d9e8d8a68e852a3911bed0b3",
+  "securitySchemes/ClientSecret": "fc8df715f5002444bd24a513321945bcc008e4949ec4a8f492d0ef1c29e0e32c",
+  "schemas/Error": "af3176bdff827b8dea01306db9dbc6a67cecde5f111f0754fa9aecd99fa218a2",
+  "schemas/PublicDeck": "d0d7d58cdd7c4c09ed34a940107c69dbada8212ef1e039c225b9d2571cdc22f4",
+  "schemas/DeckCardList": "0a2b8c0b6743858f8dda893129402b3ce2a0ceeacbaae448b824d93abec827ac",
+  "schemas/DeckBatch": "d59558803e9f27d078f423ca8713165e71d6fa934f8419b04ec77839f3a48ebc",
+  "schemas/TokenUsage": "4246ea6ed357c4e25cf1d75d0da95292f2c1e743a2f2f47c234e2f1a13eb219f"
+}

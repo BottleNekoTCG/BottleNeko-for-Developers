@@ -105,7 +105,7 @@ onUnmounted(() => clearInterval(pollTimer))
       </div>
     </section>
     <form v-else class="surface article stack feedback-form" @submit.prevent="submit">
-      <p id="feedback-public">送出後，內容會儲存在 BottleNeko 並由 bot 公開發佈到 GitHub。請避免附上 token、密碼或個人資料。</p>
+      <p id="feedback-public">BottleNeko 會保存回饋並公開發佈到 GitHub。請勿填入 token、密碼或個人資料。</p>
       <div class="editor-grid">
         <label class="wide">類型
           <select v-model="issueType" :disabled="sending">

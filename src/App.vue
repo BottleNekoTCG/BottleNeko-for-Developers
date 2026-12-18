@@ -1,7 +1,8 @@
 <script setup>
-import { ArrowDown, ArrowRight, ArrowUpRight, BookOpen, ChevronRight, ClipboardList, CodeXml, History, House, KeyRound, LockKeyhole, MessageSquare, ShieldCheck } from '@lucide/vue'
+import { onMounted, onUnmounted, ref } from 'vue'
+import { ArrowDown, ArrowRight, ArrowUpRight, BookOpen, ChevronRight, ClipboardList, CodeXml, History, House, KeyRound, LockKeyhole, MessageSquare, ShieldCheck, UserRound } from '@lucide/vue'
 import Brand from './Brand.vue'
-import Docs from './Docs.vue'
+import DeveloperAccess from './DeveloperAccess.vue'
 import Admin from './Admin.vue'
 import { adminSection } from '../shared/admin-routes.mjs'
 import PartnerForm from './PartnerForm.vue'
@@ -12,17 +13,54 @@ import Feedback from './Feedback.vue'
 import { changelogPath } from '../shared/api-changelog.mjs'
 import { feedbackPath } from '../shared/feedback.mjs'
 import { legalDocuments } from '../shared/legal.mjs'
+import { pageInfo } from '../shared/site-pages.mjs'
 import { recoveryPath, recoveryTitle } from '../shared/token-recovery.mjs'
 
-const page = location.pathname
-if (page === changelogPath) document.title = '版本紀錄｜BottleNeko 開發者平台'
-if (page === feedbackPath) document.title = '寫回饋｜BottleNeko 開發者平台'
-if (page === recoveryPath) document.title = recoveryTitle + '｜BottleNeko 開發者平台'
+const initialPage = location.pathname
+const page = ref(initialPage)
+const usesToken = path => path === '/developer' || path === '/docs'
+function syncPage() {
+  page.value = location.pathname
+  // These two views can switch without a fresh HTML response.
+  const { title, description, robots } = pageInfo(page.value)
+  document.title = title
+  const canonical = document.head.querySelector('link[rel="canonical"]')
+  if (!canonical) return
+  canonical.href = new URL(page.value, canonical.href).href
+  document.head.querySelector('meta[property="og:url"]').content = canonical.href
+  document.head.querySelector('meta[name="robots"]').content = robots
+  for (const tag of document.head.querySelectorAll('meta[property="og:title"], meta[name="twitter:title"]')) tag.content = title
+  for (const tag of document.head.querySelectorAll('meta[name="description"], meta[property="og:description"], meta[name="twitter:description"]')) tag.content = description
+}
+
+// Only the two token-protected views share this in-memory session.
+function followDeveloperLink(event) {
+  if (!usesToken(page.value) || event.defaultPrevented || event.button !== 0 ||
+      event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  const link = event.target.closest('a')
+  if (!link || link.target || !usesToken(link.getAttribute('href'))) return
+  event.preventDefault()
+  if (link.pathname !== page.value) {
+    history.pushState(null, '', link.pathname)
+    syncPage()
+  } else if (location.hash) {
+    history.pushState(null, '', link.pathname)
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+  }
+  window.scrollTo({ top: 0, behavior: 'instant' })
+}
+
+if (usesToken(initialPage)) {
+  syncPage()
+  onMounted(() => window.addEventListener('popstate', syncPage))
+  onUnmounted(() => window.removeEventListener('popstate', syncPage))
+}
+
 </script>
 
 <template>
   <Admin v-if="adminSection(page)" />
-  <div v-else class="public-shell">
+  <div v-else class="public-shell" @click="followDeveloperLink">
     <header class="public-header">
       <div class="public-header-inner">
         <Brand />
@@ -34,10 +72,11 @@ if (page === recoveryPath) document.title = recoveryTitle + '｜BottleNeko 開�
           <a href="/apply" aria-label="開發者申請" :aria-current="page === '/apply' ? 'page' : undefined"><ClipboardList :size="18" /> <span class="long-tab-label">開發者申請</span><span class="short-tab-label" aria-hidden="true">申請</span></a>
           <a href="/admin"><LockKeyhole :size="15" /> <span>管理台</span></a>
         </nav>
+        <a class="button developer-link" href="/developer" :aria-current="page === '/developer' ? 'page' : undefined"><UserRound :size="16" /> 開發者管理</a>
       </div>
     </header>
 
-    <Docs v-if="page === '/docs'" />
+    <DeveloperAccess v-if="usesToken(page)" :management="page === '/developer'" />
     <Changelog v-else-if="page === changelogPath" />
     <Feedback v-else-if="page === feedbackPath" />
     <PartnerForm v-else-if="page === '/apply'" />
@@ -74,7 +113,7 @@ if (page === recoveryPath) document.title = recoveryTitle + '｜BottleNeko 開�
           <p>填寫開發者申請，由 BottleNeko 管理員審核 API 存取權限。</p>
         </div>
         <div class="steps-grid">
-          <article><span class="feature-icon"><KeyRound :size="21" /></span><h3>取得 token</h3><p>申請核准後，請使用通知信中的連結領取 token。</p></article>
+          <article><span class="feature-icon"><KeyRound :size="21" /></span><h3>取得 token</h3><p>申請時請設定並保存應用名稱。核准後從信件領取 token，換發時需填原名稱並驗證原信箱。</p></article>
           <article><span class="feature-icon"><BookOpen :size="21" /></span><h3>查閱文件</h3><p>輸入 token 後查看使用方式、範例、錯誤回應，或下載 OpenAPI 檔案。</p></article>
           <article><span class="feature-icon"><CodeXml :size="21" /></span><h3>在後端呼叫 API</h3><p>將 token 存在伺服端，透過 Authorization 標頭呼叫。</p></article>
         </div>

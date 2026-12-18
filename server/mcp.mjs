@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { operationPath } from '../shared/operation-path.mjs'
 import { apiOperations, batchDeckLimit, deckCodePattern, deckFormats, developerApiVersion, openApi, txtOptionNote } from './catalog.mjs'
 import { machineGuide } from './machine-docs.mjs'
+import { previousGuidePath } from './api-compat.mjs'
 
 const deckInput = z.object({
   code: z.string().regex(new RegExp(deckCodePattern)).describe('原始 WS 牌組網址最後的完整牌組碼'),
@@ -18,8 +19,8 @@ const guideInput = z.object({
   format: z.enum(['markdown', 'openapi']).optional().describe('預設取得 Markdown 指南；選 openapi 取得完整的 OpenAPI JSON'),
 }).strict()
 
-export function createBottleNekoMcp(app, { origin, mode }) {
-  const resourceUri = `${origin}/v1/docs/guide.md`
+export function createBottleNekoMcp(app, { origin, mode, issuer }) {
+  const resourceUri = `${origin}/api/docs/guide.md`
   return createMcpHandler(({ authInfo }) => {
     if (!authInfo) throw new Error('MCP authentication context missing')
     const server = new McpServer({
@@ -56,13 +57,16 @@ export function createBottleNekoMcp(app, { origin, mode }) {
         }
       })
     }
-    const guide = () => machineGuide(origin)
-    server.registerResource('developer-guide', resourceUri, {
+    const guide = () => machineGuide(origin, issuer)
+    // The stateless server is per request. Honor saved resource URIs without
+    // publishing duplicate resources in resources/list.
+    const readUri = authInfo.extra?.resourceUri === origin + previousGuidePath ? origin + previousGuidePath : resourceUri
+    server.registerResource('developer-guide', readUri, {
       title: '開發者串接指南',
       description: '最新版 REST API、MCP 工具與配額規則',
       mimeType: 'text/markdown',
     }, async () => ({
-      contents: [{ uri: resourceUri, mimeType: 'text/markdown', text: guide() }],
+      contents: [{ uri: readUri, mimeType: 'text/markdown', text: guide() }],
     }))
     server.registerTool('get_developer_guide', {
       title: '讀取開發者串接指南',
@@ -71,10 +75,10 @@ export function createBottleNekoMcp(app, { origin, mode }) {
       annotations: { readOnlyHint: true },
     }, async ({ format }) => {
       if (format === 'openapi') {
-        const specification = openApi(origin, mode)
+        const specification = openApi(origin, mode, issuer)
         return {
           content: [{ type: 'text', text: JSON.stringify(specification) }],
-          structuredContent: { sourceUrl: origin + '/v1/docs/openapi.json', mimeType: 'application/json', specification },
+          structuredContent: { sourceUrl: origin + '/api/docs/openapi.json', mimeType: 'application/json', specification },
         }
       }
       const text = guide()

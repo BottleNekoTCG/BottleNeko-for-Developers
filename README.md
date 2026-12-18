@@ -6,7 +6,7 @@ BottleNeko 的公開牌組 API、開發者文件、申請與審核管理台。�
 
 The BottleNeko developer portal provides a read-only public WS deck API, authenticated API documentation, MCP integration, and an owner-managed approval and token workflow.
 
-[正式網站](https://developers.bottleneko.app/) · [申請 API](https://developers.bottleneko.app/apply) · [API 文件](https://developers.bottleneko.app/docs) · [版本紀錄](https://developers.bottleneko.app/changelog) · [開發者回饋](https://developers.bottleneko.app/feedback)
+[正式網站](https://developers.bottleneko.app/) · [申請 API](https://developers.bottleneko.app/apply) · [開發者管理](https://developers.bottleneko.app/developer) · [API 文件](https://developers.bottleneko.app/docs) · [版本紀錄](https://developers.bottleneko.app/changelog) · [開發者回饋](https://developers.bottleneko.app/feedback)
 
 ## 試用貓罐子登入
 
@@ -20,11 +20,15 @@ The BottleNeko developer portal provides a read-only public WS deck API, authent
 2. 完成人機與信箱驗證，閱讀條款並送出。申請人會收到收件確認，管理員也會收到待審通知。
 3. 核准後，以通知信的一次性連結領取 token。把 token 存入應用後端的密鑰設定，並用它解鎖 API 文件、下載 OpenAPI 或呼叫 API。
 
+**請保存應用名稱和原聯絡信箱。** 申請人自行命名，核准後直接沿用，管理台無法改名。換發時若忘記名稱，請在原信箱搜尋「BottleNeko 已收到你的開發者申請」，查看「應用名稱」一欄。舊 token 的顯示名稱若不同，請以原申請為準。管理員直接建立、沒有申請紀錄的 token 請洽管理員處理。
+
 同一已驗證信箱以相同的應用名稱或網址送件時，平台會顯示既有待審或已核准的狀態。遺失 token 時，可從網站頁尾進入[自助補發 token](https://developers.bottleneko.app/recover)，填寫原申請的應用名稱並驗證原聯絡信箱。平台會把一次性領取連結寄到原信箱，最長有效一小時。開發者確認領取時，舊 token 才會失效，新 token 沿用原權限、期限、配額及當期已用配額。管理台的 token 歷程會記錄自助換發。
 
 商用與非商用核准後皆可使用目前的全部牌組格式，商用仍依書面核准用途與條件使用。完整規範請參考 [服務條款](https://developers.bottleneko.app/legal/terms)、[API 使用規範](https://developers.bottleneko.app/legal/api-usage)及[隱私權政策](https://developers.bottleneko.app/legal/privacy)。
 
-## 正式網站 API 快速參考
+## API 快速參考
+
+新串接請使用固定的 `https://developers.bottleneko.app/api/` 前綴。既有應用可沿用原網址和 token。版本號用於記錄發布內容，無須隨版本改動 URL。SDK、MCP 和 OAuth 各自的入口保持不變。
 
 以 HTTPS 及 `Authorization: Bearer <TOKEN>` 呼叫。以下是公開的介面摘要，最新規格、完整回應範例與測試操作可用 token 在文件頁取得。
 
@@ -48,6 +52,16 @@ curl --fail-with-body \
 ```
 
 單筆及批次查詢只提供已上架且明確公開的 WS 牌組，其他可見性狀態或查無牌組均回傳 `404`。批次各項獨立回報，成功資料在 `deck` 或 `txt`，失敗含 `error` 和對應狀態碼。批次依輸入副數扣配額，已放行後的查無與上游錯誤也會計入。超限會回傳 `429` 和 `Retry-After`。日配額於 UTC 00:00（台灣 08:00）重置。
+
+### 使用貓罐子登入
+
+一般 API 申請與瀏覽器 SDK 分開。開發者以自己的 token 進入 `/developer` 查看應用與用量。需要登入功能時，在「開發者管理」首次登記自己控制的 HTTPS 網站來源，即可取得公開的 SDK clientId。之後變更網站須聯絡管理員。API 文件只提供串接教學和程式範例。
+
+從 `https://developers.bottleneko.app/sdk.js` 載入 SDK，使用公開 clientId 建立 `bn`，在使用者點擊事件內呼叫 `await bn.login()`。使用者在主站明確同意後，`await bn.getMyDecks()` 會取得該帳號的公開與私人 WS 牌組摘要，排除下架及已刪除的牌組。使用者可從主站的[已連結的應用](https://bottleneko.app/developer/authorize)撤銷授權。
+
+`GET /api/ws/me/decks` 僅接受 `decks.read` 使用者授權，最長有效 15 分鐘，每頁計一次應用配額。自行部署需設定獨立的 [WS 帳號列表唯讀函式](deploy/ws-account-decks.sql) 及登入服務。需要建立自己網站工作階段的應用，可另外登記後端 OpenID Connect 回呼網址，並讀取[正式發行者設定](https://auth.bottleneko.app/.well-known/openid-configuration)。
+
+[查看貓罐子登入串接規格及部署設定](docs/bottleneko-sign-in.md)。
 
 ### MCP 與 AI 串接
 
@@ -77,6 +91,16 @@ CHROME_CHANNEL=chromium npm run test:browser
 
 瀏覽器測試先建置網站，再以本機測試資料驗證桌面、手機、PWA、管理台、申請通知與回饋工作流程。系統 Chromium 函式庫和瀏覽器可用 `npx playwright install --with-deps --no-shell chromium` 一併安裝。預設也可用已安裝的 Google Chrome 執行 `npm run test:browser`。
 
+執行 `BN_LAYOUT_AUDIT=1 npm run test:browser` 可加測 320 到 1440 像素的 8 種寬度及明暗模式。檢查公開頁面、登入表單、開發者管理、管理台與文件各主題，包含導覽列白底、Logo 配色及手機目錄高度。測試使用隔離資料，不會登入真實帳號。
+
+### SEO 與社群分享
+
+公開頁面在伺服器回傳的 HTML 中提供獨立標題、摘要、canonical、Open Graph 與 X 大圖標籤。網址取自 `APP_ORIGIN`。站點地圖位於 `/sitemap.xml`，管理台、開發者管理、領取及換發頁標記為 `noindex`。
+
+首頁設計更新後，在有繁體中文字型的環境執行 `npm run capture:share`。這個指令會建置網站，在本機用 Chrome 擷取未登入的首頁，再重建包含新圖的網站。若使用 Playwright Chromium，請設定 `CHROME_CHANNEL=chromium`。檢查並一併提交 `public/social/home.png`（Facebook 與 Discord，1200 × 630）及 `public/social/home-x.png`（X，1200 × 600）。Fastify 依檔案內容產生圖片版本參數。
+
+`npm run test:browser` 會用三種爬蟲識別字串檢查原始 HTML 與圖片。上線後需確認公開網址能從外網免登入取得圖片，並在各平台確認預覽和快取。Facebook 可使用 [分享偵錯工具](https://developers.facebook.com/tools/debug/) 重新抓取。
+
 ## 架構與正式部署
 
 | 位置 | 職責 |
@@ -99,6 +123,10 @@ CHROME_CHANNEL=chromium npm run test:browser
 正式站啟用前，用營運方控制的測試資料查驗 Firebase、Gmail、公開牌組讀取、MCP 和 GitHub App。確認反向代理不記錄憑證、Cookie 或私密內容，並保留 SQLite 還原能力。
 
 ## API 發版流程
+
+設計規格前，先用不同應用的情境確認欄位與操作能否共用。發布後保留既有的路徑、方法、參數、預設值、回應格式、分頁、錯誤與授權行為。額外資料或不同語意應透過獨立操作或由開發者選用的功能提供，避免改動既有預設回應。
+
+建置時會將每個 OpenAPI 操作、資料模型和驗證方式與 `scripts/published-api.json` 比對。發現差異時先還原已發布的契約。若有新增項目，審查後僅追加檢查程式列出的新指紋。執行 `npm test` 和 `npm run test:browser` 驗證新舊用戶端、配額與 SDK 串接。
 
 對外 API 或 MCP 更新時，在 `server/catalog.mjs` 更新版本，並在 `shared/api-changelog.mjs` 新增日期、變更與串接影響。用 `npm run changelog:check -- --fingerprint` 取得目前規格指紋，再執行 `npm run changelog:check` 與建置。網站同時提供 [Markdown 版本紀錄](https://developers.bottleneko.app/changelog.md)。
 

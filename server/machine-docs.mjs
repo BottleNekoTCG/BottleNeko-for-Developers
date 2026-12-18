@@ -1,4 +1,4 @@
-import { apiOperations, publicDeckOperations, txtOptionNote, usageOperation } from './catalog.mjs'
+import { apiOperations, defaultIssuerOrigin, publicDeckOperations, txtOptionNote, usageOperation } from './catalog.mjs'
 import { apiReleases, changelogMarkdownPath, changelogPath } from '../shared/api-changelog.mjs'
 
 const serviceSummary = 'BottleNeko 提供已上架 WS 公開牌組的唯讀查詢 API，支援 JSON、卡片 TXT 和精簡卡片清單。開發者提出申請並經核准後，以自己的 token 取得授權。'
@@ -7,8 +7,8 @@ const discoveryLinks = [
   { path: '/docs/ai', name: '公開 AI 串接指南', note: '可直接讀取的入門說明。' },
   { path: '/docs', name: 'API 文件', note: '輸入開發者 token 後查看最新版 API。' },
   { path: changelogMarkdownPath, name: 'API 版本紀錄', note: '公開的版本變更與串接調整說明。' },
-  { path: '/v1/docs/guide.md', name: 'Markdown 串接指南', note: '使用 Authorization: Bearer <TOKEN>。' },
-  { path: '/v1/docs/openapi.json', name: 'OpenAPI JSON', note: '使用同一把 Bearer token。' },
+  { path: '/api/docs/guide.md', name: 'Markdown 串接指南', note: '使用 Authorization: Bearer <TOKEN>。' },
+  { path: '/api/docs/openapi.json', name: 'OpenAPI JSON', note: '使用同一把 Bearer token。' },
   { path: '/mcp', name: 'MCP 入口', note: 'Streamable HTTP，使用同一把 Bearer token。' },
 ]
 
@@ -41,8 +41,8 @@ export function publicApiCatalog(origin) {
     anchor: origin + '/',
     'service-doc': [{ href: origin + '/docs/ai', type: 'text/html' }],
     'service-desc': [
-      { href: origin + '/v1/docs/openapi.json', type: 'application/json' },
-      { href: origin + '/v1/docs/guide.md', type: 'text/markdown' },
+      { href: origin + '/api/docs/openapi.json', type: 'application/json' },
+      { href: origin + '/api/docs/guide.md', type: 'text/markdown' },
     ],
     'service-meta': [
       { href: origin + '/llms.txt', type: 'text/plain' },
@@ -51,7 +51,7 @@ export function publicApiCatalog(origin) {
   }] }
 }
 
-export function publicAiPage() {
+export function publicAiPage(head) {
   const rows = discoveryLinks.filter(({ path }) => path !== '/docs/ai').map(({path, name, note}) => (
     `<li><a href="${path}">${name}</a><span>${note.replaceAll('<TOKEN>', '&lt;TOKEN&gt;')}</span></li>`
   )).join('\n')
@@ -60,17 +60,16 @@ export function publicAiPage() {
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#fcfbff">
-  <meta name="description" content="BottleNeko 開發者平台的 AI、MCP 和機器可讀文件入口">
-  <title>AI 串接指南｜BottleNeko 開發者平台</title>
+  <meta name="theme-color" content="#ffffff">
+  ${head}
   <link rel="api-catalog" href="/.well-known/api-catalog" type="application/linkset+json">
   <link rel="alternate" href="/llms.txt" type="text/plain" title="純文字串接導覽">
   <style>
     body { margin: 0; background: #f8f7fb; color: #201a2b; font: 16px/1.7 system-ui, sans-serif; }
-    main { max-width: 46rem; padding: 1.5rem max(1rem, env(safe-area-inset-right)) max(1.5rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left)); margin: auto; }
-    nav { position: sticky; top: 0; padding: env(safe-area-inset-top) max(1rem, env(safe-area-inset-right)) 0 max(1rem, env(safe-area-inset-left)); border-bottom: 1px solid #e8e3ef; background: #fcfbff; }
+    main { overflow-wrap: anywhere; max-width: 46rem; padding: 1.5rem max(1rem, env(safe-area-inset-right)) max(1.5rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left)); margin: auto; }
+    nav { position: sticky; top: 0; padding: env(safe-area-inset-top) max(1rem, env(safe-area-inset-right)) 0 max(1rem, env(safe-area-inset-left)); border-bottom: 1px solid #e8e3ef; background: #ffffff; }
     nav a { display: flex; align-items: center; gap: .65rem; font-weight: 700; max-width: 46rem; min-height: 62px; margin: auto; text-decoration: none; }
-    nav img { border-radius: 10px; }
+    @media (prefers-color-scheme: dark) { nav img { filter: hue-rotate(24deg) saturate(1.12); } }
     h1, h2 { line-height: 1.25; }
     a { color: #4e2b9f; text-underline-offset: .16em; }
     ul { list-style: none; padding: 0; }
@@ -95,7 +94,7 @@ export function publicAiPage() {
 </html>`
 }
 
-export function machineGuide(origin) {
+export function machineGuide(origin, issuer = defaultIssuerOrigin) {
   return [
     '# BottleNeko 開發者 API 與 MCP',
     '',
@@ -106,7 +105,9 @@ export function machineGuide(origin) {
     '',
     '## SPEC 文件',
     '',
-    `[OpenAPI 3.1 JSON 規格](${origin}/v1/docs/openapi.json)`,
+    '新串接使用固定的 `/api/` 路徑。既有應用可沿用原網址與 token。版本號只供辨識發布內容。',
+    '',
+    `[OpenAPI 3.1 JSON 規格](${origin}/api/docs/openapi.json)`,
     `[API 版本紀錄](${origin}${changelogMarkdownPath})`,
     '',
     '- 兩種牌組查詢皆支援 `format=json`、`format=txt`、`format=card`。' + txtOptionNote,
@@ -117,13 +118,27 @@ export function machineGuide(origin) {
     '',
     '使用 `Authorization: Bearer <TOKEN>` 驗證每次請求。請在開發者後端或 MCP 用戶端的密鑰設定保存 token。',
     '',
+    '## 瀏覽器 SDK 與我的牌組',
+    '',
+    '- 瀏覽器 SDK 為選用功能。請在已登記的 HTTPS 網站使用 oauthPopupClientId。網站設定由開發者在 /developer 管理，請勿代替使用者啟用。popupEnabled 為 false 時，此環境未開放 SDK。',
+    `- 載入 \`${origin}/sdk.js\`，建立 \`const bn = new BottleNeko({ clientId })\`。在使用者點擊時執行 \`await bn.login()\`，再呼叫 \`await bn.getMyDecks()\` 自動逐頁取得陣列。`,
+    `- \`GET ${origin}/api/ws/me/decks\` 僅限使用者的 decks.read Bearer token。回傳本人未刪除的公開及私人 WS 牌組摘要。limit 預設 50，最多 100，使用 nextCursor 作為下頁 cursor，直到 null。每頁計一次應用配額。`,
+    '- 授權最長 15 分鐘，使用者可在主站撤銷。禁止在前端放置應用 token，勿將使用者 token 或私人列表寫入日誌、提示詞或 MCP 工具。公開牌組查詢與 MCP 無法存取個人牌組列表。',
+    '',
+    '## 使用貓罐子登入（後端身分辨識）',
+    '',
+    `- 發行者 \`${issuer}\`。由 \`/.well-known/openid-configuration\` 取得登入、token 和公鑰端點。`,
+    '- 先登記應用回呼網址，再以 `scope=openid`、`state`、`nonce` 和 PKCE S256 從你的網站發起登入。使用者在貓罐子主站完成既有登入及同意。',
+    '- 後端核對並消耗回呼的 `state`，透過 `client_secret_basic` 換取 token。帳號填 `client_id`，密碼填應用 token。',
+    '- 驗證 ID token 的簽章、發行者、受眾、有效期限與 `nonce`。以 `iss` 和 `sub` 辨識使用者，再建立網站工作階段。Access token 最長有效 15 分鐘。',
+    '',
     '## 用量與限制',
     '',
     `- \`${usageOperation.method} ${origin}${usageOperation.path}\` · ${usageOperation.description}`,
     '- 查詢配額會回傳上限、已用、剩餘與重置時間。時間為 ISO 8601 UTC，日配額從 UTC 00:00（台灣時間 08:00）開始。',
     '- REST 與 MCP 共用同一把 token 的分鐘與每日配額。多副查詢依輸入的牌組數量扣配額。查詢用量及 MCP 工具清單免扣牌組配額。',
     '- REST 429 請依 Retry-After 等待。MCP 工具超額時讀取 structuredContent.retryAfter，單位為秒。',
-    '- 非公開、已刪除、下架及查無的牌組使用相同的 404。批次中的 404 與 503 只影響各該項目。',
+    '- 公開牌組查詢中，非公開、已刪除、下架及查無的牌組使用相同的 404。批次中的 404 與 503 只影響各該項目。',
     '',
     '## AI 與 MCP',
     '',

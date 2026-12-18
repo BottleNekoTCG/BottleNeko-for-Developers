@@ -52,3 +52,37 @@ test('WS database exposes only the parameterized public deck projections to the 
   await assert.rejects(db.query("SELECT * FROM developer_api.ws_public_deck('PUBLIC')"), /permission denied/)
   await assert.rejects(db.query("SELECT * FROM developer_api.ws_public_deck_metadata('PUBLIC', true)"), /permission denied/)
 })
+
+test('personal deck projection is owner-bound, active-only, paginated and isolated from the public reader', async (t) => {
+  const db = new PGlite()
+  t.after(() => db.close())
+  await db.exec(`
+    CREATE ROLE developer_platform_reader LOGIN;
+    CREATE ROLE developer_account_reader LOGIN;
+    CREATE TABLE public.deck_list (
+      deck_id serial PRIMARY KEY, deck_code varchar(100), deck_name varchar(200), deck_description text,
+      updated_at timestamp(3) DEFAULT '2026-12-17 01:02:03', deck_card jsonb,
+      is_public boolean, is_online boolean, author_uid varchar(100)
+    );
+    INSERT INTO public.deck_list (deck_code, is_public, is_online, author_uid) VALUES
+      ('A', true, true, 'alpha'), ('B', false, true, 'alpha'), ('C', null, true, 'alpha'),
+      ('D', true, false, 'alpha'), ('E', false, true, 'beta'), ('F', true, null, 'alpha'),
+      ('G', true, true, null), (null, false, true, 'alpha');
+  `)
+  for (const file of ['ws-public-deck', 'ws-account-decks', 'ws-account-decks']) {
+    await db.exec(await readFile(new URL('../deploy/' + file + '.sql', import.meta.url), 'utf8'))
+  }
+  const list = async (uid, before = null, size = 101) =>
+    (await db.query('SELECT * FROM developer_api.ws_account_decks($1, $2, $3)', [uid, before, size])).rows
+  await db.exec("SET TIME ZONE 'Asia/Taipei'; SET ROLE developer_platform_reader")
+  await assert.rejects(list('alpha'), /permission denied/)
+  await db.exec('RESET ROLE; SET ROLE developer_account_reader')
+  await assert.rejects(db.query('SELECT * FROM public.deck_list'), /permission denied/)
+  await assert.rejects(db.query("SELECT * FROM developer_api.ws_public_deck('A')"), /permission denied/)
+  const first = await list('alpha', null, 2)
+  assert.deepEqual(first.map(({ code, visibility }) => [code, visibility]), [[null, 'private'], ['C', 'private']])
+  assert.deepEqual((await list('alpha', first.at(-1).id)).map(row => row.code), ['B', 'A'])
+  assert.deepEqual(await list('beta'), [{ id: 5, code: 'E', title: null, visibility: 'private', updated_at: new Date('2026-12-17T01:02:03Z') }])
+  assert.deepEqual(await list(''), [])
+  assert.deepEqual(await list("alpha' OR true --"), [])
+})

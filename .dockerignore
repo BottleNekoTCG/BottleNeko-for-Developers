@@ -8,3 +8,17 @@ test-results
 playwright-report
 design
 docs/legal/release-review.md
+docs/legal/account-access-draft.md
+*.env
+*.pem
+*.key
+*.p12
+*.pfx
+*.jwk
+*.sqlite*
+*.db*
+*.har
+*service-account*.json
+*firebase-adminsdk*.json
+compose.origin.yml
+postgres-ca.crt

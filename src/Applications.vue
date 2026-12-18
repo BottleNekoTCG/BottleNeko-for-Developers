@@ -220,6 +220,7 @@ onMounted(refresh)
       <header class="modal-header"><span class="feature-icon"><ClipboardList :size="21" /></span><button class="icon-button" aria-label="關閉審核" :disabled="busy" @click="review = null"><X :size="21" /></button></header>
       <h2 id="review-heading">{{ review.submission?.partner ?? review.invited_partner }}</h2>
       <p>{{ statuses[review.status] }} · {{ review.submission?.service ?? '開發者邀請' }}</p>
+      <p v-if="review.submission" class="name-help">應用名稱由申請人設定，自助換發 token 時會比對此名稱與原聯絡信箱。</p>
       <dl v-if="review.submission" class="application-details">
         <div><dt>聯絡人</dt><dd>{{ review.submission.contact_name }}</dd></div>
         <div><dt>聯絡信箱</dt><dd>{{ review.submission.contact_email }}</dd></div>

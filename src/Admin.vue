@@ -71,7 +71,7 @@ watch(tokenPageCount, (pages) => { tokenPage.value = Math.min(tokenPage.value, p
 let logRequest = 0
 let revealRequest = 0
 
-const eventLabels = { created: '建立 token', updated: '更新設定', paused: '暫停', resumed: '恢復', revoked: '撤銷', rotated: '以新 token 換發', rotation_replacement: '由換發建立', application_approved: '核准開發者申請', application_token_claimed: '開發者已領取 token', application_recovery_requested: '收到 token 補發請求', application_token_reissued: '管理員換發 token', application_token_self_reissued: '開發者自助換發 token', token_revealed: '查看完整 token' }
+const eventLabels = { created: '建立 token', updated: '更新設定', paused: '暫停', resumed: '恢復', revoked: '撤銷', rotated: '以新 token 換發', rotation_replacement: '由換發建立', application_approved: '核准開發者申請', application_token_claimed: '開發者已領取 token', application_recovery_requested: '收到 token 補發請求', application_token_reissued: '管理員換發 token', application_token_self_reissued: '開發者自助換發 token', token_revealed: '查看完整 token', sdk_registered: '自助開通貓罐子登入' }
 const shortDate = (time) => new Intl.DateTimeFormat('zh-TW', { timeZone: 'UTC', month: 'numeric', day: 'numeric' }).format(time)
 
 async function loadDashboard() {
@@ -333,7 +333,6 @@ onUnmounted(() => {
       <p v-else-if="!authConfigError" role="status">正在確認登入狀態…</p>
       <p v-if="authConfigError || feedback" class="feedback error" role="alert">{{ authConfigError || feedback }}</p>
     </section>
-    <a class="back-link" href="/"><ArrowLeft :size="15" /> 返回平台首頁</a>
   </main>
 
   <div v-else class="admin-shell">

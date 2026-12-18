@@ -10,7 +10,7 @@ export default [
     rules: { 'no-unused-vars': ['error', { ignoreRestSiblings: true }] },
   },
   {
-    files: ['server/**/*.mjs', 'shared/**/*.mjs', 'scripts/**/*.mjs', '*.mjs'],
+    files: ['server/**/*.mjs', 'tools/sdk-local/*.mjs', 'shared/**/*.mjs', 'scripts/**/*.mjs', '*.mjs'],
     languageOptions: { globals: globals.node },
   },
   {

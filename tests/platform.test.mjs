@@ -1,10 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
-import { generateKeyPairSync, randomUUID } from 'node:crypto'
+import { createHash, generateKeyPairSync, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
-import { createLocalJWKSet, exportJWK, generateKeyPair, SignJWT } from 'jose'
+import { createLocalJWKSet, exportJWK, generateKeyPair, jwtVerify, SignJWT } from 'jose'
 import { solveChallenge } from 'altcha-lib'
 import { deriveKey } from 'altcha-lib/algorithms/pbkdf2'
 import { tmpdir } from 'node:os'
@@ -27,12 +27,154 @@ const firebaseConfig = {
   origin, projectId: 'bottleneko-test', authDomain: 'bottleneko-test.firebaseapp.com',
   apiKey: 'fixture-key', appId: 'fixture-app', ownerUid: 'owner-fixture',
 }
-const currentPaths = ['/v2/ws/decks/{code}', '/v2/ws/decks/batch', '/v1/token/usage']
+const currentPaths = ['/api/ws/decks/{code}', '/api/ws/decks/batch', '/api/token/usage']
+const specPaths = [...currentPaths, '/.well-known/openid-configuration', '/oauth/jwks', '/oauth/authorize', '/oauth/token', '/oauth/popup/{id}', '/sdk.js', '/api/ws/me/decks', '/api/developer', '/api/developer/sdk']
 const currentScopes = ['ws.decks.query', 'ws.decks.batch']
 const defaultToken = {
   label: 'Deck import', partner: 'Partner fixture', contact: '', purpose: 'Fixture',
   minute_limit: 60, day_limit: 500, expires_at: null,
 }
+
+test('third-party sign-in issues verifiable tokens only through the registered OpenID issuer', async (t) => {
+  const issuer = 'https://auth.example.test'
+  const mainSite = 'https://bottleneko.example.test'
+  const callback = 'https://partner.example.test/connected'
+  const secondCallback = 'https://other-partner.example.test/connected'
+  const { privateKey } = await generateKeyPair('RS256', { extractable: true })
+  const signingJwk = { ...await exportJWK(privateKey), kid: 'test-oidc-key' }
+  const users = { 'signed.in.alpha': 'alpha', 'signed.in.beta': 'beta' }
+  let now = Date.UTC(2026, 11, 15, 2)
+  const app = await setup(t, {
+    clock: () => now, oidc: { origin: issuer, signingJwk }, accountConsentOrigin: mainSite,
+    verifyAccount: async (token) => users[token]
+      ? { status: 'ok', uid: users[token], expiresAt: now + 30 * 60_000 }
+      : { status: 'invalid' },
+  })
+  const owner = await admin(app)
+  const host = new URL(issuer).host
+  const request = (method, url, payload, headers = {}) => app.inject({ method, url, payload, headers: { host, ...headers } })
+  const discovery = (await request('GET', '/.well-known/openid-configuration')).json()
+  assert.equal(discovery.issuer, issuer)
+  assert.equal(discovery.token_endpoint, issuer + '/oauth/token')
+  assert.deepEqual(discovery.scopes_supported, ['openid'])
+  for (const url of ['/sdk.js', '/api/ws/me/decks']) {
+    assert.equal((await app.inject({ url, headers: { host: new URL(origin).host } })).statusCode, 404)
+  }
+  assert.equal((await app.inject({ url: '/.well-known/openid-configuration' })).statusCode, 404)
+  assert.equal((await request('GET', '/admin')).statusCode, 404)
+  assert.equal((await request('GET', '/api/ws/me/decks')).statusCode, 404)
+  const jwks = (await request('GET', '/oauth/jwks')).json()
+  assert.deepEqual(Object.keys(jwks.keys[0]).sort(), ['alg', 'e', 'kid', 'kty', 'n', 'use'])
+  const keys = createLocalJWKSet(jwks)
+
+  async function makeApp(label, oauth_redirect_uri) {
+    const response = await owner('POST', '/manage/tokens', { ...defaultToken, label, oauth_redirect_uri })
+    assert.equal(response.statusCode, 201, response.body)
+    return response.json()
+  }
+
+  const approved = await makeApp('Approved', callback)
+  const second = await makeApp('Second approved', secondCallback)
+  const standard = await makeApp('Public only', null)
+  const proof = 'p'.repeat(64)
+  const state = 's'.repeat(42)
+  const nonce = 'n'.repeat(43)
+  const consent = (method, url, payload, cookie, site = mainSite) => request(method, url, payload, {
+    origin: site, ...(cookie ? { cookie } : {}),
+  })
+  async function start(client, redirect_uri = client.token.oauth_redirect_uri ?? callback) {
+    const query = new URLSearchParams({
+      client_id: String(client.token.oauth_client_id), redirect_uri, response_type: 'code', state, nonce, scope: 'openid',
+      code_challenge_method: 'S256', code_challenge: createHash('sha256').update(proof).digest('base64url'),
+    })
+    return request('GET', '/oauth/authorize?' + query)
+  }
+  function exchange(client, code, verifier = proof) {
+    const payload = new URLSearchParams({
+      grant_type: 'authorization_code', redirect_uri: client.token.oauth_redirect_uri, code, code_verifier: verifier,
+    }).toString()
+    const credential = client.token.oauth_client_id + ':' + client.plaintext
+    return request('POST', '/oauth/token', payload, {
+      authorization: 'Basic ' + Buffer.from(credential).toString('base64'), 'content-type': 'application/x-www-form-urlencoded',
+    })
+  }
+  async function approve(client, user) {
+    const begin = await start(client)
+    assert.equal(begin.statusCode, 302, begin.body)
+    const firstParty = new URL(begin.headers.location)
+    assert.equal(firstParty.origin, mainSite)
+    assert.match(begin.headers['set-cookie'], /^__Host-bn_oauth_.+HttpOnly; SameSite=Lax; Secure/)
+    const cookie = begin.headers['set-cookie'].split(';')[0]
+    const requestPath = '/oauth/requests/' + firstParty.searchParams.get('request')
+    const preflight = await consent('OPTIONS', requestPath)
+    assert.equal(preflight.statusCode, 204)
+    assert.equal(preflight.headers['access-control-allow-origin'], mainSite)
+    assert.equal(preflight.headers['access-control-allow-credentials'], 'true')
+    assert.equal((await consent('GET', requestPath)).statusCode, 404)
+    assert.equal((await consent('POST', requestPath, { approve: true, idToken: user }, cookie, 'https://other.example.test')).statusCode, 403)
+    assert.equal((await consent('GET', requestPath, undefined, cookie)).json().appName, client.token.label)
+    assert.equal((await consent('POST', requestPath, { approve: true, idToken: 'not.a.user' }, cookie)).statusCode, 401)
+    const result = await consent('POST', requestPath, { approve: true, idToken: user }, cookie)
+    assert.equal(result.statusCode, 200, result.body)
+    const redirect = new URL(result.json().redirect)
+    assert.equal(redirect.origin + redirect.pathname, client.token.oauth_redirect_uri)
+    assert.equal(redirect.searchParams.get('state'), state)
+    assert.deepEqual([...redirect.searchParams.keys()].sort(), ['code', 'state'])
+    assert.equal((await consent('POST', requestPath, { approve: true, idToken: user }, cookie)).statusCode, 404)
+    return redirect.searchParams.get('code')
+  }
+  async function verifiedIdentity(client, token) {
+    assert.equal(token.token_type, 'Bearer')
+    assert.equal(token.scope, 'openid')
+    assert.equal(token.expires_in, 900)
+    assert.match(token.access_token, /^bn_user_test_/)
+    const { payload } = await jwtVerify(token.id_token, keys, {
+      issuer, audience: client.token.oauth_client_id, algorithms: ['RS256'], currentDate: new Date(now),
+    })
+    assert.equal(payload.nonce, nonce)
+    assert.deepEqual(Object.keys(payload).sort(), ['aud', 'exp', 'iat', 'iss', 'nonce', 'sub'])
+    return payload.sub
+  }
+
+  assert.equal((await start(standard)).statusCode, 400)
+  assert.equal((await start(approved, 'https://partner.example.test/elsewhere')).statusCode, 400)
+  const rejectedCredential = await exchange({ token: approved.token, plaintext: second.plaintext }, 'x'.repeat(43))
+  assert.equal(rejectedCredential.statusCode, 401)
+  assert.equal(rejectedCredential.json().error, 'invalid_client')
+  const deniedStart = await start(approved)
+  const deniedPath = '/oauth/requests/' + new URL(deniedStart.headers.location).searchParams.get('request')
+  const denied = await consent('POST', deniedPath, { approve: false }, deniedStart.headers['set-cookie'].split(';')[0])
+  assert.equal(new URL(denied.json().redirect).searchParams.get('error'), 'access_denied')
+  const alphaCode = await approve(approved, 'signed.in.alpha')
+  assert.equal((await exchange(second, alphaCode)).json().error, 'invalid_grant')
+  assert.equal((await exchange(approved, alphaCode, 'z'.repeat(64))).json().error, 'invalid_grant')
+  const outcomes = await Promise.all([exchange(approved, alphaCode), exchange(approved, alphaCode)])
+  assert.deepEqual(outcomes.map(({ statusCode }) => statusCode).sort(), [200, 400])
+  const exchanged = outcomes.find(({ statusCode }) => statusCode === 200)
+  assert.equal(exchanged.headers['cache-control'], 'no-store')
+  const alpha = await verifiedIdentity(approved, exchanged.json())
+  const beta = await verifiedIdentity(approved, (await exchange(approved, await approve(approved, 'signed.in.beta'))).json())
+  const otherSiteAlpha = await verifiedIdentity(second, (await exchange(second, await approve(second, 'signed.in.alpha'))).json())
+  assert.notEqual(alpha, beta)
+  assert.notEqual(alpha, otherSiteAlpha)
+  assert.notEqual(alpha, 'alpha')
+
+  const unclaimed = await approve(approved, 'signed.in.alpha')
+  const grants = '/oauth/account/grants'
+  assert.deepEqual((await consent('POST', grants, { idToken: 'signed.in.beta' })).json().grants.map(({ clientId }) => clientId), [approved.token.oauth_client_id])
+  const revocation = await consent('POST', grants, { idToken: 'signed.in.alpha', revokeClientId: approved.token.oauth_client_id })
+  assert.deepEqual(revocation.json().grants.map(({ clientId }) => clientId), [second.token.oauth_client_id])
+  assert.equal((await exchange(approved, unclaimed)).json().error, 'invalid_grant')
+
+  const expiredCode = await approve(approved, 'signed.in.alpha')
+  now += 3 * 60_000
+  assert.equal((await exchange(approved, expiredCode)).json().error, 'invalid_grant')
+
+  const rotated = (await owner('POST', '/manage/tokens/' + approved.token.id + '/rotate')).json()
+  assert.equal(rotated.token.oauth_client_id, approved.token.oauth_client_id)
+  const stable = await verifiedIdentity(rotated, (await exchange(rotated, await approve(rotated, 'signed.in.alpha'))).json())
+  assert.equal(stable, alpha)
+})
 
 async function admin(app) {
   const session = await app.inject({ method: 'POST', url: '/manage/session', headers: { origin }, payload: { password } })
@@ -89,7 +231,9 @@ test('live Firebase login pins the owner and keeps the management session active
       assert.equal(url.origin, 'https://identitytoolkit.googleapis.com')
       assert.equal(options.headers.Referer, origin + '/')
       assert.match(JSON.parse(options.body).idToken, /^[\w-]+\.[\w-]+\.[\w-]+$/)
-      return Response.json({ users: [{ localId: firebaseConfig.ownerUid, validSince: revoked ? String(now / 1000 + 1) : '0' }] })
+      const token = JSON.parse(options.body).idToken
+      const { sub } = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'))
+      return Response.json({ users: [{ localId: sub, validSince: revoked ? String(now / 1000 + 1) : '0' }] })
     },
   })
   const sign = ({ uid = firebaseConfig.ownerUid, audience = firebaseConfig.projectId, age = 0 } = {}) =>
@@ -162,11 +306,16 @@ test('live Firebase login pins the owner and keeps the management session active
   const logout = await secondSession('DELETE', '/manage/session')
   assert.equal(logout.headers['set-cookie'], '__Host-bn_admin=; Path=/; HttpOnly; SameSite=Strict; Secure; Max-Age=0')
   assert.equal((await secondSession('POST', revealPath)).statusCode, 401)
+  const accountProof = await sign({ uid: 'other-user', age: 301 })
+  assert.deepEqual(await owner.verifyAccount(accountProof, now), { status: 'ok', uid: 'other-user', expiresAt: now + 3_600_000 })
+  assert.equal((await owner.verifyAccount(await sign({ audience: 'other-project' }), now)).status, 'invalid')
+  revoked = true
+  assert.equal((await owner.verifyAccount(accountProof, now)).status, 'invalid')
 })
 
 test('guarded docs and API preserve card counts and uniform missing responses', async (t) => {
   const app = await setup(t)
-  const noToken = await app.inject({ url: '/v1/docs/openapi.json' })
+  const noToken = await app.inject({ url: '/api/docs/openapi.json' })
   assert.equal(noToken.statusCode, 401)
   assert.equal(noToken.headers['cache-control'], 'no-store')
   const { owner, plaintext } = await create(app)
@@ -174,39 +323,80 @@ test('guarded docs and API preserve card counts and uniform missing responses', 
   const dashboard = await owner('GET', '/manage/dashboard')
   assert.doesNotMatch(dashboard.body, /plaintext|token_hash/)
   assert.ok(!dashboard.body.includes(plaintext))
-  const docs = await fetchWith(app, plaintext, '/v1/docs')
+  const docs = await fetchWith(app, plaintext, '/api/docs')
   assert.equal(docs.statusCode, 200)
   assert.deepEqual(docs.json().operations.map(({ path }) => path), currentPaths)
-  const spec = await fetchWith(app, plaintext, '/v1/docs/openapi.json')
-  assert.deepEqual(Object.keys(spec.json().paths), currentPaths)
+  const spec = await fetchWith(app, plaintext, '/api/docs/openapi.json')
+  assert.deepEqual(Object.keys(spec.json().paths), specPaths)
   assert.equal(spec.headers['cache-control'], 'no-store')
   assert.match(spec.headers['content-disposition'], /attachment/)
-  const demo = await fetchWith(app, plaintext, '/v2/ws/decks/DEMO2026?format=card')
+  const demo = await fetchWith(app, plaintext, '/api/ws/decks/DEMO2026?format=card')
   assert.deepEqual(demo.json().cards, [
     { cardId: 'DAL/W79-001', quantity: 2 },
     { cardId: 'DAL/W79-002', quantity: 1 },
     { cardId: 'DAL/W79-003', quantity: 1 },
   ])
-  const legacy = await fetchWith(app, plaintext, '/v2/ws/decks/LEGACY2026?format=card')
+  const legacy = await fetchWith(app, plaintext, '/api/ws/decks/LEGACY2026?format=card')
   assert.deepEqual(legacy.json().cards, demo.json().cards.slice(0, 2))
-  const missing = await Promise.all(['PRIVATE2026', 'HIDDEN2026', 'UNLISTED2026', 'MISSING2026'].map((code) => fetchWith(app, plaintext, '/v2/ws/decks/' + code)))
+  const missing = await Promise.all(['PRIVATE2026', 'HIDDEN2026', 'UNLISTED2026', 'MISSING2026'].map((code) => fetchWith(app, plaintext, '/api/ws/decks/' + code)))
   assert.ok(missing.every(({ statusCode, body }) => statusCode === 404 && body === missing[0].body))
   const logs = await owner('GET', '/manage/usage')
   assert.equal(logs.json().logs.length, 8)
   assert.ok(!logs.body.includes('PRIVATE2026') && !logs.body.includes(plaintext))
-  assert.equal(logs.json().logs[0].route, '/v2/ws/decks/{code}')
+  assert.equal(logs.json().logs[0].route, '/api/ws/decks/{code}')
   assert.equal(logs.json().logs.filter(({ charged }) => charged).length, 6)
 })
 
-test('v2 deck API offers limited JSON, main-site TXT and ordered batch results', async (t) => {
+test('published URLs and /api share authorization, payloads, quota and one usage event per call', async t => {
+  const app = await setup(t, { clock: () => Date.UTC(2026, 11, 18) })
+  const { owner, token, plaintext } = await create(app, { minute_limit: 20 })
+  const headers = { authorization: 'Bearer ' + plaintext, origin }
+  async function pair(previous, current, status, payload) {
+    const method = payload ? 'POST' : 'GET'
+    const responses = []
+    for (const url of [previous, current]) {
+      const anonymous = await app.inject({ method, url, payload, headers: { origin } })
+      assert.equal(anonymous.statusCode, 401, url)
+      const response = await app.inject({ method, url, payload, headers })
+      assert.equal(response.statusCode, status, url)
+      assert.equal(response.headers.location, undefined)
+      responses.push([response.headers['content-type'], response.body])
+    }
+    assert.deepEqual(responses[0], responses[1])
+    return responses[1][1]
+  }
+  for (const path of ['docs', 'docs/guide.md', 'docs/openapi.json', 'developer', 'token/usage']) {
+    const body = await pair('/v1/' + path, '/api/' + path, 200)
+    assert.doesNotMatch(body, /\/v\d+\//)
+  }
+  for (const format of ['json', 'txt&group=true&en=true&rare=true', 'card']) {
+    const suffix = 'DEMO2026?format=' + format
+    await pair('/v2/ws/decks/' + suffix, '/api/ws/decks/' + suffix, 200)
+    await pair('/v2/ws/decks/batch?format=' + format, '/api/ws/decks/batch?format=' + format,
+      200, { codes: ['DEMO2026', 'PRIVATE2026'] })
+  }
+  await pair('/v2/ws/decks/PRIVATE2026', '/api/ws/decks/PRIVATE2026', 404)
+  await pair('/v2/ws/decks/DEMO2026?format=pdf', '/api/ws/decks/DEMO2026?format=pdf', 400)
+  await pair('/v2/ws/decks/DEMO2026', '/api/ws/decks/DEMO2026', 429)
+  const usage = JSON.parse(await pair('/v1/token/usage', '/api/token/usage', 200))
+  assert.equal(usage.limits.perMinute.used, 20)
+  const logs = (await owner('GET', '/manage/usage')).json().logs
+  assert.equal(logs.filter(row => row.charged).length, 14)
+  assert.equal(logs.reduce((total, row) => total + row.charged, 0), 20)
+  assert.ok(logs.every(row => row.route.startsWith('/api/')))
+  await owner('POST', '/manage/tokens/' + token.id + '/pause')
+  await pair('/v2/ws/decks/DEMO2026', '/api/ws/decks/DEMO2026', 401)
+})
+
+test('deck API offers limited JSON, main-site TXT and ordered batch results', async (t) => {
   const app = await setup(t)
   const { owner, plaintext } = await create(app, { minute_limit: 16 })
   const get = (path) => fetchWith(app, plaintext, path)
   const batch = (codes, query = '') => app.inject({
-    method: 'POST', url: '/v2/ws/decks/batch' + query, headers: { authorization: 'Bearer ' + plaintext }, payload: { codes },
+    method: 'POST', url: '/api/ws/decks/batch' + query, headers: { authorization: 'Bearer ' + plaintext }, payload: { codes },
   })
-  assert.equal((await app.inject({ method: 'POST', url: '/v2/ws/decks/batch', payload: { codes: ['DEMO2026'] } })).statusCode, 401)
-  const detail = await get('/v2/ws/decks/DEMO2026')
+  assert.equal((await app.inject({ method: 'POST', url: '/api/ws/decks/batch', payload: { codes: ['DEMO2026'] } })).statusCode, 401)
+  const detail = await get('/api/ws/decks/DEMO2026')
   assert.equal(detail.statusCode, 200)
   const fixtureCards = ['DAL/W79-001', 'DAL/W79-001', 'DAL/W79-002', 'DAL/W79-003'].map((id) => ({
     id, title: '示範卡 ' + id, type: 'キャラ', color: 'Y', level: 0, cost: 0, attack: 1500, soul: 1,
@@ -217,17 +407,17 @@ test('v2 deck API offers limited JSON, main-site TXT and ordered batch results',
     author: { name: '示範作者', head: 'https://example.test/avatar.png' },
     title: '示範牌組', description: 'BottleNeko 開發者測試牌組。',
   })
-  const withMissingCardDetail = await get('/v2/ws/decks/TEXT2026')
+  const withMissingCardDetail = await get('/api/ws/decks/TEXT2026')
   assert.deepEqual(withMissingCardDetail.json().cards.at(-1), {
     id: 'DAL/W79-999', title: null, type: null, color: null, level: null, cost: null, attack: null, soul: null,
     rare: null, trigger: [], feature: [], effect: null,
   })
-  const txt = await get('/v2/ws/decks/TEXT2026?format=txt')
+  const txt = await get('/api/ws/decks/TEXT2026?format=txt')
   assert.equal(txt.body, 'DAL/W79-001SP\nDAL/W79-001SP\nDAL/W79-002\nDAL/W79-001')
-  const grouped = await get('/v2/ws/decks/TEXT2026?format=txt&group=true&rare=true&en=true')
+  const grouped = await get('/api/ws/decks/TEXT2026?format=txt&group=true&rare=true&en=true')
   assert.equal(grouped.body, 'DAL/W79-E001 3\nDAL/W79-E002 1')
   assert.match(grouped.headers['content-type'], /^text\/plain/)
-  assert.equal((await get('/v2/ws/decks/TEXT2026?format=pdf')).statusCode, 400)
+  assert.equal((await get('/api/ws/decks/TEXT2026?format=pdf')).statusCode, 400)
   const codes = ['LEGACY2026', 'PRIVATE2026', 'LEGACY2026', 'UNLISTED2026', 'MISSING2026']
   const results = (await batch(codes, '?format=txt&group=true')).json()
   assert.deepEqual(results.map(({ code }) => code), codes)
@@ -239,12 +429,12 @@ test('v2 deck API offers limited JSON, main-site TXT and ordered batch results',
   assert.equal((await batch(Array(11).fill('DEMO2026'))).statusCode, 400)
   assert.equal((await batch(Array(7).fill('DEMO2026'))).statusCode, 429)
   const charged = (await owner('GET', '/manage/usage')).json().logs
-  assert.ok(charged.some(({ charged, route }) => charged === 5 && route === '/v2/ws/decks/batch'))
-  assert.equal((await get('/v1/token/usage')).json().limits.perMinute.used, 10)
-  const api = (await get('/v1/docs/openapi.json')).json()
-  assert.deepEqual(Object.keys(api.paths), currentPaths)
-  assert.ok(api.paths['/v2/ws/decks/batch'].post.requestBody)
-  assert.ok(api.paths['/v2/ws/decks/{code}'].get.responses[200].content['text/plain'])
+  assert.ok(charged.some(({ charged, route }) => charged === 5 && route === '/api/ws/decks/batch'))
+  assert.equal((await get('/api/token/usage')).json().limits.perMinute.used, 10)
+  const api = (await get('/api/docs/openapi.json')).json()
+  assert.deepEqual(Object.keys(api.paths), specPaths)
+  assert.ok(api.paths['/api/ws/decks/batch'].post.requestBody)
+  assert.ok(api.paths['/api/ws/decks/{code}'].get.responses[200].content['text/plain'])
   assert.deepEqual(api.components.schemas.PublicDeck.required, ['name', 'code', 'cards', 'author', 'title', 'description'])
   assert.deepEqual(api.components.schemas.PublicDeck.properties.cards.items.required, Object.keys(fixtureCards[0]))
   assert.deepEqual(api.components.schemas.PublicDeck.properties.cards.items.properties.soul.type, ['integer', 'null'])
@@ -276,7 +466,7 @@ test('batch deck queries isolate failures, preserve order, and bound source conc
   for (const format of ['json', 'txt', 'card']) {
     reads.clear()
     peak = 0
-    const response = await app.inject({ method: 'POST', url: '/v2/ws/decks/batch?format=' + format, headers, payload: { codes } })
+    const response = await app.inject({ method: 'POST', url: '/api/ws/decks/batch?format=' + format, headers, payload: { codes } })
     assert.equal(response.statusCode, 200)
     const results = response.json()
     assert.deepEqual(results.map(({ code }) => code), codes)
@@ -290,7 +480,7 @@ test('batch deck queries isolate failures, preserve order, and bound source conc
     assert.equal(reads.size, 7)
     assert.ok([...reads.values()].every((count) => count === 1))
     const [deleted, privateDeck] = await Promise.all(['DELETED2026', 'PRIVATE2026'].map((code) =>
-      fetchWith(app, plaintext, '/v2/ws/decks/' + code + '?format=' + format)))
+      fetchWith(app, plaintext, '/api/ws/decks/' + code + '?format=' + format)))
     assert.equal(deleted.statusCode, 404)
     assert.equal(privateDeck.statusCode, 404)
     assert.deepEqual(deleted.json(), { error: results[3].error })
@@ -302,7 +492,7 @@ test('card format returns only deck identity and counted card IDs in single and 
   const app = await setup(t)
   const { plaintext } = await create(app)
   const flags = '&group=true&en=true&rare=true'
-  const single = await fetchWith(app, plaintext, '/v2/ws/decks/DEMO2026?format=card')
+  const single = await fetchWith(app, plaintext, '/api/ws/decks/DEMO2026?format=card')
   assert.equal(single.statusCode, 200)
   assert.match(single.headers['content-type'], /^application\/json/)
   assert.deepEqual(single.json(), {
@@ -313,7 +503,7 @@ test('card format returns only deck identity and counted card IDs in single and 
       { cardId: 'DAL/W79-003', quantity: 1 },
     ],
   })
-  const base = '/v2/ws/decks/TEXT2026'
+  const base = '/api/ws/decks/TEXT2026'
   const exactIds = await fetchWith(app, plaintext, base + '?format=card' + flags)
   assert.deepEqual(exactIds.json(), {
     code: 'TEXT2026', title: null,
@@ -329,7 +519,7 @@ test('card format returns only deck identity and counted card IDs in single and 
   assert.deepEqual(fullWithTxtFlags.json(), full.json())
   const codes = ['DEMO2026', 'PRIVATE2026', 'TEXT2026', 'HIDDEN2026', 'MISSING2026', 'DEMO2026']
   const batch = await app.inject({
-    method: 'POST', url: '/v2/ws/decks/batch?format=card' + flags,
+    method: 'POST', url: '/api/ws/decks/batch?format=card' + flags,
     headers: { authorization: 'Bearer ' + plaintext }, payload: { codes },
   })
   assert.equal(batch.statusCode, 200)
@@ -341,9 +531,9 @@ test('card format returns only deck identity and counted card IDs in single and 
   assert.deepEqual(results[5], results[0])
   assert.deepEqual(results[1].error, results[3].error)
   assert.deepEqual(results[1].error, results[4].error)
-  assert.deepEqual((await fetchWith(app, plaintext, '/v1/token/usage')).json().limits.perMinute.used, 10)
+  assert.deepEqual((await fetchWith(app, plaintext, '/api/token/usage')).json().limits.perMinute.used, 10)
 
-  const spec = (await fetchWith(app, plaintext, '/v1/docs/openapi.json')).json()
+  const spec = (await fetchWith(app, plaintext, '/api/docs/openapi.json')).json()
   const [query, many] = [spec.paths[currentPaths[0]].get, spec.paths[currentPaths[1]].post]
   for (const operation of [query, many]) {
     assert.deepEqual(operation.parameters.find(({ name }) => name === 'format').schema.enum, ['json', 'txt', 'card'])
@@ -356,7 +546,7 @@ test('per-token limits, pagination, pause, rotation and revocation', async (t) =
   let now = Date.UTC(2026, 11, 12, 4)
   const app = await setup(t, { clock: () => now })
   const { owner, plaintext, token } = await create(app, { minute_limit: 1, day_limit: 2 })
-  const path = '/v2/ws/decks/DEMO2026'
+  const path = '/api/ws/decks/DEMO2026'
   const burst = await Promise.all(Array.from({ length: 6 }, () => fetchWith(app, plaintext, path)))
   assert.equal(burst.filter(({ statusCode }) => statusCode === 200).length, 1)
   assert.equal(burst.filter(({ statusCode }) => statusCode === 429).length, 5)
@@ -366,22 +556,22 @@ test('per-token limits, pagination, pause, rotation and revocation', async (t) =
   const daily = await fetchWith(app, plaintext, path)
   assert.equal(daily.statusCode, 429)
   assert.ok(Number(daily.headers['retry-after']) > 60)
-  assert.equal((await fetchWith(app, plaintext, '/v1/docs')).statusCode, 200)
+  assert.equal((await fetchWith(app, plaintext, '/api/docs')).statusCode, 200)
   const filtered = (await owner('GET', `/manage/usage?id=${token.id}&result=limited&limit=2`)).json()
   assert.equal(filtered.logs.length, 2)
   const older = (await owner('GET', `/manage/usage?id=${token.id}&result=limited&limit=2&before=${filtered.next}`)).json()
   assert.ok(older.logs.every((log) => !filtered.logs.some(({ id }) => log.id === id)))
   assert.equal((await owner('POST', `/manage/tokens/${token.id}/pause`)).json().token.status, 'paused')
-  assert.equal((await fetchWith(app, plaintext, '/v1/docs')).statusCode, 401)
+  assert.equal((await fetchWith(app, plaintext, '/api/docs')).statusCode, 401)
   assert.equal((await app.inject({
-    method: 'POST', url: '/v2/ws/decks/batch', headers: { authorization: 'Bearer ' + plaintext }, payload: { codes: ['DEMO2026'] },
+    method: 'POST', url: '/api/ws/decks/batch', headers: { authorization: 'Bearer ' + plaintext }, payload: { codes: ['DEMO2026'] },
   })).statusCode, 401)
   assert.equal((await owner('POST', `/manage/tokens/${token.id}/resume`)).json().token.status, 'active')
   const rotated = (await owner('POST', `/manage/tokens/${token.id}/rotate`)).json()
   assert.equal((await fetchWith(app, plaintext, path)).statusCode, 401)
   assert.equal((await fetchWith(app, rotated.plaintext, path)).statusCode, 200)
   assert.equal((await owner('POST', `/manage/tokens/${rotated.token.id}/revoke`)).json().token.status, 'revoked')
-  assert.equal((await fetchWith(app, rotated.plaintext, '/v1/docs/openapi.json')).statusCode, 401)
+  assert.equal((await fetchWith(app, rotated.plaintext, '/api/docs/openapi.json')).statusCode, 401)
   assert.ok((await owner('GET', `/manage/tokens/${token.id}/history`)).json().events.some(({ event }) => event === 'rotated'))
 })
 
@@ -392,17 +582,17 @@ test('token expiry, storage across restart and source failure', async (t) => {
   const config = { mode: 'test', origin, passwordHash, tokenEncryptionKey, filename: join(folder, 'platform.sqlite'), clock: () => now }
   const original = await buildApp(config)
   const { plaintext } = await create(original, { expires_at: now + 30_000, minute_limit: 1 })
-  assert.equal((await fetchWith(original, plaintext, '/v2/ws/decks/DEMO2026')).statusCode, 200)
+  assert.equal((await fetchWith(original, plaintext, '/api/ws/decks/DEMO2026')).statusCode, 200)
   await original.close()
   const reopened = await setup(t, config)
-  assert.equal((await fetchWith(reopened, plaintext, '/v2/ws/decks/DEMO2026')).statusCode, 429)
+  assert.equal((await fetchWith(reopened, plaintext, '/api/ws/decks/DEMO2026')).statusCode, 429)
   now += 30_000
-  assert.equal((await fetchWith(reopened, plaintext, '/v1/docs')).statusCode, 401)
+  assert.equal((await fetchWith(reopened, plaintext, '/api/docs')).statusCode, 401)
   const down = await setup(t, { reader: { async read() { throw new Error('offline') }, async close() {} } })
   const next = await create(down)
-  assert.equal((await fetchWith(down, next.plaintext, '/v2/ws/decks/DEMO2026')).statusCode, 503)
+  assert.equal((await fetchWith(down, next.plaintext, '/api/ws/decks/DEMO2026')).statusCode, 503)
   const live = await setup(t, { mode: 'live', reader: createFixtureReader(), firebaseOwner: createFirebaseOwner(firebaseConfig) })
-  assert.equal((await fetchWith(live, next.plaintext, '/v1/docs')).statusCode, 401)
+  assert.equal((await fetchWith(live, next.plaintext, '/api/docs')).statusCode, 401)
 })
 
 const applicationData = {
@@ -577,17 +767,19 @@ test('commercial application needs disclosure and a single approval and then sup
   assert.equal(issued.statusCode, 201, issued.body)
   const { token, plaintext } = issued.json()
   assert.equal(token.commercial, 1)
+  assert.equal(token.label, applicationData.service)
+  assert.equal(approvals[0].service, applicationData.service)
   assert.equal(approvals[0].commercialApproval.service, applicationData.service)
   assert.equal(approvals[0].commercialApproval.purpose, defaultToken.purpose)
   assert.equal(approvals[0].legalUrl, origin + '/legal/' + legalVersion + '/api-usage')
   const formats = ['json', 'txt', 'card']
   assert.deepEqual(approvals[0].commercialApproval.formats, formats)
-  const path = '/v2/ws/decks/DEMO2026'
+  const path = '/api/ws/decks/DEMO2026'
   for (const format of formats) {
     const single = await fetchWith(app, plaintext, path + '?format=' + format)
     assert.equal(single.statusCode, 200)
     const batch = await app.inject({
-      method: 'POST', url: '/v2/ws/decks/batch?format=' + format,
+      method: 'POST', url: '/api/ws/decks/batch?format=' + format,
       headers: { authorization: 'Bearer ' + plaintext }, payload: { codes: ['DEMO2026'] },
     })
     assert.equal(batch.statusCode, 200)
@@ -595,13 +787,13 @@ test('commercial application needs disclosure and a single approval and then sup
     if (format === 'txt') assert.equal(result.txt, single.body)
     else assert.deepEqual(result.deck, single.json())
   }
-  assert.equal((await fetchWith(app, plaintext, '/v1/token/usage')).json().limits.perDay.used, 6)
+  assert.equal((await fetchWith(app, plaintext, '/api/token/usage')).json().limits.perDay.used, 6)
   const expected = (await fetchWith(app, plaintext, path + '?format=json')).json()
   assert.ok(Object.hasOwn(expected, 'author'))
   assert.deepEqual((await fetchWith(app, plaintext, path)).json(), expected)
-  const docs = (await fetchWith(app, plaintext, '/v1/docs')).json()
+  const docs = (await fetchWith(app, plaintext, '/api/docs')).json()
   assert.deepEqual(docs.operations[0].parameters.find(({ name }) => name === 'format').schema.enum, formats)
-  const spec = (await fetchWith(app, plaintext, '/v1/docs/openapi.json')).json()
+  const spec = (await fetchWith(app, plaintext, '/api/docs/openapi.json')).json()
   assert.deepEqual(Object.keys(spec.paths[currentPaths[0]].get.responses[200].content), ['application/json', 'text/plain'])
   assert.ok(spec.components.schemas.PublicDeck)
   const rpc = async (method, params) => {
@@ -725,6 +917,33 @@ test('verified aliases and invitations cannot duplicate a pending or approved ap
   assert.equal((await apply(renamed, credential)).statusCode, 201)
 })
 
+test('legacy token labels stay intact while claims and mail use the submitted application name', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'bottleneko-names-'))
+  t.after(() => rm(folder, { recursive: true, force: true }))
+  const filename = join(folder, 'platform.sqlite')
+  const store = openStore(filename, { mode: 'test', retentionDays: 30, tokenEncryptionKey })
+  try {
+    const proof = store.startEmailVerification({
+      challenge: randomUUID(), email: applicationData.contact_email, invitationHash: null, code: '123456',
+    })
+    store.markVerificationSent(proof.id)
+    assert.equal(store.submitVerifiedApplication(proof.id, '123456', null, applicationData, legalVersion), 'pending')
+    const [{ id }] = store.listApplications()
+    const issued = store.approveApplication(id, defaultToken)
+    const db = new Database(filename)
+    try {
+      db.prepare('UPDATE tokens SET label = ? WHERE id = ?').run('Historical label', issued.token.id)
+    } finally { db.close() }
+    assert.equal(store.edit(issued.token.id, defaultToken).label, 'Historical label')
+    const delivery = store.beginDelivery(id)
+    assert.equal(delivery.service, applicationData.service)
+    store.finishDelivery(id, delivery.attempt, true)
+    assert.equal(store.claimApplication(delivery.code).applicationName, applicationData.service)
+    const manual = store.create(defaultToken)
+    assert.equal(store.edit(manual.token.id, { ...defaultToken, label: 'Manual label' }).label, 'Manual label')
+  } finally { store.close() }
+})
+
 test('approval rejects a historical duplicate inside the issuance transaction', async (t) => {
   const folder = await mkdtemp(join(tmpdir(), 'bottleneko-duplicate-'))
   t.after(() => rm(folder, { recursive: true, force: true }))
@@ -778,13 +997,13 @@ test('lost token reissue is owner-only, preserves quota, and retries delivery wi
 
   const claim = (message) => post('/onboarding/claim', { code: new URL(message.claimUrl).hash.slice(1) })
   assert.deepEqual((await claim(attempts[0])).json().token, plaintext)
-  const deckPath = '/v2/ws/decks/DEMO2026?format=card'
+  const deckPath = '/api/ws/decks/DEMO2026?format=card'
   assert.equal((await fetchWith(app, plaintext, deckPath)).statusCode, 200)
 
   const reissues = await Promise.all([owner('POST', path + '/reissue', body), owner('POST', path + '/reissue', body)])
   assert.deepEqual(reissues.map(({ statusCode }) => statusCode).sort(), [200, 409])
   assert.deepEqual(reissues.find(({ statusCode }) => statusCode === 200).json(), { delivery: 'failed' })
-  assert.equal((await fetchWith(app, plaintext, '/v1/docs')).statusCode, 401)
+  assert.equal((await fetchWith(app, plaintext, '/api/docs')).statusCode, 401)
   assert.equal((await claim(attempts[0])).statusCode, 404)
   assert.equal((await owner('POST', path + '/email')).json().delivery, 'sent')
   assert.equal(attempts[2].claimUrl, attempts[1].claimUrl)
@@ -793,7 +1012,7 @@ test('lost token reissue is owner-only, preserves quota, and retries delivery wi
   const replacement = (await claim(attempts[2])).json().token
   assert.notEqual(replacement, plaintext)
   assert.equal((await claim(attempts[2])).statusCode, 404)
-  assert.equal((await fetchWith(app, replacement, '/v1/token/usage')).json().limits.perDay.used, 1)
+  assert.equal((await fetchWith(app, replacement, '/api/token/usage')).json().limits.perDay.used, 1)
   assert.equal((await fetchWith(app, replacement, deckPath)).statusCode, 429)
   assert.equal((await owner('GET', '/manage/dashboard')).json().tokens.filter(({ status }) => status === 'active').length, 1)
 })
@@ -810,12 +1029,17 @@ test('the mail transport identifies a reissued link separately from the original
   })
   const original = {
     id: randomUUID(), to: 'developer@example.test', expiresAt: Date.UTC(2026, 11, 16, 4),
-    claimUrl: origin + '/claim#first-fixture', docsUrl: origin + '/docs',
+    service: applicationData.service, claimUrl: origin + '/claim#first-fixture', docsUrl: origin + '/docs',
   }
   const replacement = { ...original, claimUrl: origin + '/claim#replacement-fixture', reissued: true }
   await smtp.send('mail-fixture', original)
   await smtp.send('mail-fixture', replacement)
   await smtp.send('mail-fixture', replacement)
+  await smtp.sendRecovery('mail-fixture', replacement)
+  for (const { text } of envelope) {
+    assert.ok(text.includes('應用名稱｜' + applicationData.service))
+    assert.match(text, /換發 token.*原申請的應用名稱.*驗證原聯絡信箱/)
+  }
   const [approved, reissued, retried] = envelope
   assert.notEqual(approved.messageId, reissued.messageId)
   assert.equal(reissued.messageId, retried.messageId)
@@ -854,6 +1078,15 @@ test('self-service recovery verifies the original inbox and atomically rotates o
   })).json()
   assert.equal(issued.delivery, 'sent')
   const { token, plaintext } = issued
+  assert.notEqual(defaultToken.label, applicationData.service)
+  assert.equal(token.label, applicationData.service)
+  assert.equal(approvals[0].service, applicationData.service)
+  const edit = await owner('PUT', '/manage/tokens/' + token.id, {
+    ...defaultToken, label: 'old admin override', expires_at: expiresAt, minute_limit: 1, day_limit: 501,
+  })
+  assert.equal(edit.json().token.label, applicationData.service)
+  assert.equal(edit.json().token.day_limit, 501)
+  assert.equal((await fetchWith(app, plaintext, '/api/developer')).json().label, applicationData.service)
   const recoveryPath = '/onboarding/recovery'
   async function proofFor(email = applicationData.contact_email, service = applicationData.service) {
     const result = await post('/onboarding/verification', { email, challenge: await verificationProof(app), purpose: 'recovery' })
@@ -871,7 +1104,7 @@ test('self-service recovery verifies the original inbox and atomically rotates o
   assert.equal(received.statusCode, 202)
   assert.deepEqual(received.json(), unrelated.json())
   assert.equal((await post(recoveryPath, proof)).statusCode, 400)
-  assert.equal((await fetchWith(app, plaintext, '/v1/docs')).statusCode, 200)
+  assert.equal((await fetchWith(app, plaintext, '/api/docs')).statusCode, 200)
   assert.equal(notifications.length, 1)
   const firstLink = notifications[0]
   assert.equal(firstLink.to, applicationData.contact_email)
@@ -883,22 +1116,28 @@ test('self-service recovery verifies the original inbox and atomically rotates o
   assert.equal((await owner('POST', `/manage/tokens/${token.id}/pause`)).statusCode, 200)
   assert.equal((await claim(firstLink)).statusCode, 404)
   assert.equal((await owner('POST', `/manage/tokens/${token.id}/resume`)).statusCode, 200)
-  const deckPath = '/v2/ws/decks/DEMO2026?format=card'
+  const deckPath = '/api/ws/decks/DEMO2026?format=card'
   assert.equal((await fetchWith(app, plaintext, deckPath)).statusCode, 200)
   const claims = await Promise.all([claim(firstLink), claim(firstLink)])
   assert.deepEqual(claims.map(({ statusCode }) => statusCode).sort(), [200, 404])
-  const replacement = claims.find(({ statusCode }) => statusCode === 200).json().token
+  const claimed = claims.find(({ statusCode }) => statusCode === 200).json()
+  assert.equal(claimed.applicationName, applicationData.service)
+  const replacement = claimed.token
   assert.notEqual(replacement, plaintext)
   assert.equal((await claim(approvals[0])).statusCode, 404)
-  assert.equal((await fetchWith(app, plaintext, '/v1/docs')).statusCode, 401)
-  assert.equal((await fetchWith(app, replacement, '/v1/docs')).statusCode, 200)
-  const usage = (await fetchWith(app, replacement, '/v1/token/usage')).json()
+  assert.equal((await fetchWith(app, plaintext, '/api/docs')).statusCode, 401)
+  assert.equal((await fetchWith(app, replacement, '/api/docs')).statusCode, 200)
+  const usage = (await fetchWith(app, replacement, '/api/token/usage')).json()
   assert.equal(usage.limits.perDay.used, 1)
   assert.equal(usage.token.expiresAt, new Date(expiresAt).toISOString())
   assert.equal((await fetchWith(app, replacement, deckPath)).statusCode, 429)
   const replaced = (await owner('GET', '/manage/dashboard')).json().tokens.filter(({ status }) => status === 'active')
   assert.equal(replaced.length, 1)
   assert.equal(replaced[0].used_today, 1)
+  assert.equal(replaced[0].application_name, applicationData.service)
+  assert.equal(replaced[0].label, applicationData.service)
+  const afterRotation = await owner('PUT', '/manage/tokens/' + replaced[0].id, { ...defaultToken, expires_at: expiresAt })
+  assert.equal(afterRotation.json().token.label, applicationData.service)
   const audit = (await owner('GET', `/manage/tokens/${replaced[0].id}/history`)).json().events
   assert.ok(audit.some(({ event }) => event === 'application_token_self_reissued'))
 
@@ -908,7 +1147,7 @@ test('self-service recovery verifies the original inbox and atomically rotates o
   assert.notEqual(laterLink.claimUrl, firstLink.claimUrl)
   now = laterLink.expiresAt
   assert.equal((await claim(laterLink)).statusCode, 404)
-  assert.equal((await fetchWith(app, replacement, '/v1/docs')).statusCode, 200)
+  assert.equal((await fetchWith(app, replacement, '/api/docs')).statusCode, 200)
   assert.equal((await post(recoveryPath, await proofFor())).statusCode, 202)
   assert.equal(notifications.length, 3)
   assert.equal((await owner('POST', `/manage/tokens/${replaced[0].id}/revoke`)).statusCode, 200)
@@ -995,6 +1234,25 @@ test('application retention uses submission, closure and the last token end time
     assert.equal(store.revealToken(approvedToken.id), null)
     assert.equal(store.revealToken(replacement.id), null)
   } finally { store.close() }
+})
+
+test('OAuth notices are versioned independently of earlier developer agreements', async (t) => {
+  const app = await setup(t)
+  for (const [id, notice] of [
+    ['terms', '貓罐子登入與帳號授權'],
+    ['api-usage', '個人列表每頁計一次查詢'],
+    ['privacy', '按應用及權限分別撤銷'],
+  ]) {
+    const current = await app.inject({ url: '/legal/' + id })
+    assert.equal(current.headers.location, '/legal/' + legalVersion + '/' + id)
+    const published = await app.inject({ url: '/legal/2026-12-18/' + id })
+    const previous = await app.inject({ url: '/legal/2026-12-14-3/' + id })
+    assert.equal(published.statusCode, 200)
+    assert.equal(previous.statusCode, 200)
+    assert.ok(published.body.includes(notice))
+    assert.ok(!previous.body.includes(notice))
+    assert.ok(!previous.body.includes('/legal/2026-12-18/'))
+  }
 })
 
 test('public application verifies human challenge and inbox before approval and delivers one token claim', async (t) => {
@@ -1141,7 +1399,7 @@ test('invited application is submitted once and approval issues exactly one API 
   const approvals = await Promise.all([owner('POST', path, defaultToken), owner('POST', path, defaultToken)])
   assert.deepEqual(approvals.map(({ statusCode }) => statusCode).sort(), [201, 409])
   const { plaintext, token } = approvals.find(({ statusCode }) => statusCode === 201).json()
-  assert.equal((await fetchWith(app, plaintext, '/v1/docs')).statusCode, 200)
+  assert.equal((await fetchWith(app, plaintext, '/api/docs')).statusCode, 200)
   const publicStatus = await useInvite(app, credential)
   assert.equal(publicStatus.json().status, 'approved')
   assert.ok(!publicStatus.body.includes(plaintext) && !publicStatus.body.includes(applicationData.contact_email))
@@ -1200,30 +1458,30 @@ test('existing active tokens use both latest deck routes regardless of their old
 
   const app = await setup(t, { filename })
   for (const { plaintext } of [existing, restricted]) {
-    const docs = await fetchWith(app, plaintext, '/v1/docs')
+    const docs = await fetchWith(app, plaintext, '/api/docs')
     assert.deepEqual(docs.json().operations.map(({ path }) => path), currentPaths)
-    const single = await fetchWith(app, plaintext, '/v2/ws/decks/DEMO2026')
+    const single = await fetchWith(app, plaintext, '/api/ws/decks/DEMO2026')
     assert.equal(single.statusCode, 200)
     assert.equal(single.json().code, 'DEMO2026')
     const batch = await app.inject({
-      method: 'POST', url: '/v2/ws/decks/batch',
+      method: 'POST', url: '/api/ws/decks/batch',
       headers: { authorization: 'Bearer ' + plaintext }, payload: { codes: ['DEMO2026'] },
     })
     assert.equal(batch.statusCode, 200)
     assert.deepEqual(batch.json()[0].deck, single.json())
-    assert.deepEqual((await fetchWith(app, plaintext, '/v1/token/usage')).json().token.scopes, currentScopes)
+    assert.deepEqual((await fetchWith(app, plaintext, '/api/token/usage')).json().token.scopes, currentScopes)
   }
 
   const retired = [
     '/v1/ws/decks/DEMO2026', '/v1/ws/decks/DEMO2026/summary', '/v1/ws/decks/DEMO2026/detail',
     '/v1/ws/cards', '/v1/ws/cards/info?ids=TEST', '/v1/ws/cards/test',
     '/v1/ws/series', '/v1/ws/series/1', '/v1/ws/series/1/cards', '/v1/ws/products',
-    '/v2/ws/decks/DEMO2026/export',
+    '/api/ws/decks/DEMO2026/export',
   ]
   for (const path of retired) {
     assert.equal((await fetchWith(app, existing.plaintext, path)).statusCode, 404, path)
   }
-  assert.equal((await fetchWith(app, existing.plaintext, '/v2/ws/decks/name%2Fother')).statusCode, 400)
+  assert.equal((await fetchWith(app, existing.plaintext, '/api/ws/decks/name%2Fother')).statusCode, 400)
 })
 
 test('only the owner session can reveal a token from the same origin, with no caching and an audit entry', async (t) => {
@@ -1247,7 +1505,7 @@ test('only the owner session can reveal a token from the same origin, with no ca
   assert.equal(revealed.headers['cache-control'], 'no-store')
   assert.deepEqual(revealed.json(), { plaintext })
   assert.deepEqual((await owner('GET', historyPath)).json().events.map(({ event }) => event), ['token_revealed', 'created'])
-  assert.equal((await fetchWith(app, plaintext, '/v2/ws/decks/DEMO2026')).statusCode, 200)
+  assert.equal((await fetchWith(app, plaintext, '/api/ws/decks/DEMO2026')).statusCode, 200)
   assert.ok(!(await owner('GET', '/manage/dashboard')).body.includes(plaintext))
   assert.equal((await owner('POST', path.replace(token.id, 'not-an-id'))).statusCode, 404)
   await owner('DELETE', '/manage/session')
@@ -1285,9 +1543,9 @@ test('the same vault key restores encrypted tokens across restarts and legacy ro
   const cannotReveal = await owner('POST', `/manage/tokens/${legacy.token.id}/reveal`)
   assert.equal(cannotReveal.statusCode, 404)
   assert.equal(cannotReveal.json().error.code, 'TOKEN_SECRET_UNAVAILABLE')
-  assert.equal((await fetchWith(restarted, legacy.plaintext, '/v1/docs')).statusCode, 200)
+  assert.equal((await fetchWith(restarted, legacy.plaintext, '/api/docs')).statusCode, 200)
   const replacement = (await owner('POST', `/manage/tokens/${legacy.token.id}/rotate`)).json()
-  assert.equal((await fetchWith(restarted, legacy.plaintext, '/v1/docs')).statusCode, 401)
+  assert.equal((await fetchWith(restarted, legacy.plaintext, '/api/docs')).statusCode, 401)
   assert.equal((await owner('POST', `/manage/tokens/${replacement.token.id}/reveal`)).json().plaintext, replacement.plaintext)
 })
 
@@ -1296,7 +1554,7 @@ test('token usage reports its own counters and reset times even after its deck q
   const app = await setup(t, { clock: () => now })
   const first = await create(app, { minute_limit: 1, day_limit: 2 })
   const second = await create(app, { label: '別的應用', minute_limit: 7, day_limit: 12 })
-  const path = '/v1/token/usage'
+  const path = '/api/token/usage'
   assert.equal((await app.inject({ url: path })).statusCode, 401)
   const before = await fetchWith(app, first.plaintext, path)
   assert.equal(before.headers['cache-control'], 'no-store')
@@ -1308,7 +1566,7 @@ test('token usage reports its own counters and reset times even after its deck q
     },
     checkedAt: '2026-12-12T23:59:59.000Z',
   })
-  const deckPath = '/v2/ws/decks/DEMO2026'
+  const deckPath = '/api/ws/decks/DEMO2026'
   assert.equal((await fetchWith(app, first.plaintext, deckPath)).statusCode, 200)
   assert.equal((await fetchWith(app, first.plaintext, deckPath)).statusCode, 429)
   const after = (await fetchWith(app, first.plaintext, `${path}?id=${second.token.id}`)).json()
@@ -1328,21 +1586,23 @@ test('machine-readable discovery stays public while current API details require 
   const index = await app.inject({ url: '/llms.txt' })
   assert.equal(index.statusCode, 200)
   assert.match(index.headers['content-type'], /text\/plain/)
-  assert.ok(index.body.includes('/v1/docs/guide.md') && index.body.includes('/mcp'))
+  assert.ok(index.body.includes('/api/docs/guide.md') && index.body.includes('/mcp'))
   assert.ok(index.body.includes('/changelog.md'))
-  assert.ok(!index.body.includes('/v1/ws/decks'))
   assert.match(index.headers.link, /rel="api-catalog"/)
   const publicGuide = await app.inject({ url: '/docs/ai' })
   assert.equal(publicGuide.statusCode, 200)
   assert.match(publicGuide.headers['content-type'], /text\/html/)
   assert.match(publicGuide.body, /<a href="\/llms.txt">/)
   assert.match(publicGuide.body, /get_developer_guide/)
-  assert.ok(!publicGuide.body.includes('/v1/ws/decks'))
   const catalog = await app.inject({ url: '/.well-known/api-catalog' })
   assert.equal(catalog.statusCode, 200)
   assert.match(catalog.headers['content-type'], /application\/linkset\+json/)
   assert.deepEqual(catalog.json().linkset[0]['service-doc'], [{ href: origin + '/docs/ai', type: 'text/html' }])
   const changelog = await app.inject({ url: '/changelog.md' })
+  for (const response of [index, publicGuide, catalog, changelog]) {
+    assert.doesNotMatch(response.body, /\/v\d+\//)
+    assert.doesNotMatch(response.headers.link ?? '', /\/v\d+\//)
+  }
   assert.equal(changelog.statusCode, 200)
   assert.match(changelog.headers['content-type'], /text\/markdown/)
   assert.deepEqual([...changelog.body.matchAll(/^## v([\d.]+) · (.+)$/gm)].map((match) => [match[1], match[2]]),
@@ -1350,14 +1610,14 @@ test('machine-readable discovery stays public while current API details require 
   const head = await app.inject({ method: 'HEAD', url: '/.well-known/api-catalog' })
   assert.equal(head.statusCode, 200)
   assert.match(head.headers.link, /rel="api-catalog"/)
-  assert.equal((await app.inject({ url: '/v1/docs/guide.md' })).statusCode, 401)
+  assert.equal((await app.inject({ url: '/api/docs/guide.md' })).statusCode, 401)
   const { plaintext } = await create(app)
-  const guide = await fetchWith(app, plaintext, '/v1/docs/guide.md')
+  const guide = await fetchWith(app, plaintext, '/api/docs/guide.md')
   assert.equal(guide.statusCode, 200)
   assert.match(guide.headers['content-type'], /text\/markdown/)
   assert.equal(guide.headers['cache-control'], 'no-store')
   assert.deepEqual([...guide.body.matchAll(/^## (.+)$/gm)].map((match) => match[1]),
-    ['牌組查詢', 'SPEC 文件', 'Token 驗證', '用量與限制', 'AI 與 MCP'])
+    ['牌組查詢', 'SPEC 文件', 'Token 驗證', '瀏覽器 SDK 與我的牌組', '使用貓罐子登入（後端身分辨識）', '用量與限制', 'AI 與 MCP'])
   assert.match(guide.body, /`soul`（魂傷）/)
   assert.ok(['get_token_usage', 'query_ws_deck', 'query_ws_decks'].every((name) => guide.body.includes(name)))
   assert.ok(!guide.body.includes('get_ws_deck_detail') && !guide.body.includes(plaintext))
@@ -1396,14 +1656,24 @@ test('remote MCP serves both protocol generations and shares REST authorization,
   assert.match(initialized.result.instructions, /get_developer_guide/)
   const listed = await call('tools/list', {}, { 'mcp-protocol-version': '2025-11-25' })
   assert.deepEqual(listed.result.tools.map(({ name }) => name), ['query_ws_deck', 'query_ws_decks', 'get_token_usage', 'get_developer_guide'])
-  const resource = await call('resources/read', { uri: origin + '/v1/docs/guide.md' })
+  const resource = await call('resources/read', { uri: origin + '/api/docs/guide.md' })
+  const resources = await call('resources/list', {})
+  assert.deepEqual(resources.result.resources.map(r => r.uri), [origin + '/api/docs/guide.md'])
+  const savedUri = origin + '/v1/docs/guide.md'
+  const saved = await call('resources/read', { uri: savedUri })
+  assert.deepEqual(saved.result.contents, [{ ...resource.result.contents[0], uri: savedUri }])
   assert.match(resource.result.contents[0].text, /query_ws_decks/)
   assert.ok(!resource.result.contents[0].text.includes('get_ws_deck_summary'))
   const guideTool = await call('tools/call', { name: 'get_developer_guide', arguments: {} })
   assert.equal(guideTool.result.structuredContent.text, resource.result.contents[0].text)
+  assert.equal(guideTool.result.structuredContent.sourceUrl, origin + '/api/docs/guide.md')
   const apiTool = await call('tools/call', { name: 'get_developer_guide', arguments: { format: 'openapi' } })
   assert.equal(apiTool.result.structuredContent.mimeType, 'application/json')
-  assert.deepEqual(Object.keys(apiTool.result.structuredContent.specification.paths), currentPaths)
+  assert.equal(apiTool.result.structuredContent.sourceUrl, origin + '/api/docs/openapi.json')
+  assert.deepEqual(Object.keys(apiTool.result.structuredContent.specification.paths), specPaths)
+  for (const response of [initialized, listed, resources, resource, guideTool, apiTool]) {
+    assert.doesNotMatch(JSON.stringify(response.result), /\/v\d+\//)
+  }
   const details = await call('tools/call', { name: 'get_ws_deck_detail', arguments: { code: 'DEMO2026' } })
   assert.ok(details.error || details.result.isError)
   const tool = await call('tools/call', { name: 'query_ws_deck', arguments: { code: 'DEMO2026', format: 'card' } })
@@ -1427,10 +1697,266 @@ test('remote MCP serves both protocol generations and shares REST authorization,
   assert.equal(limited.result.isError, true)
   assert.equal(limited.result.structuredContent.status, 429)
   assert.equal(limited.result.structuredContent.retryAfter, 60)
-  assert.equal((await fetchWith(app, plaintext, '/v2/ws/decks/DEMO2026')).statusCode, 429)
+  assert.equal((await fetchWith(app, plaintext, '/api/ws/decks/DEMO2026')).statusCode, 429)
 
   const usage = (await owner('GET', `/manage/usage?id=${token.id}`)).json().logs
   assert.equal(usage.filter(({ charged }) => charged).length, 2)
   assert.ok(usage.some(({ route, charged }) => route === '/mcp' && charged === 0))
-  assert.ok(usage.some(({ route, status }) => route === '/v2/ws/decks/{code}' && status === 429))
+  assert.ok(usage.some(({ route, status }) => route === '/api/ws/decks/{code}' && status === 429))
+})
+
+test('popup SDK grants bind site, consent, PKCE, user, scope, quota, cursor and revocation', async (t) => {
+  const mainSite = 'https://example.test'
+  const issuer = 'https://auth.example.test'
+  const website = 'https://shop.example.org'
+  const other = 'https://other.example.org'
+  const host = new URL(issuer).host
+  const apiHost = new URL(origin).host
+  const path = '/api/ws/me/decks'
+  const { privateKey } = await generateKeyPair('RS256', { extractable: true })
+  const signingJwk = { ...await exportJWK(privateKey), kid: 'test-oidc-key' }
+  let now = Date.UTC(2026, 11, 17, 2)
+  const started = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const rows = ['PUBLIC', 'PRIVATE', 'LEGACY'].map((code, index) => ({
+    code, id: 3 - index, title: null, visibility: index ? 'private' : 'public', updatedAt: new Date(now), description: 'hidden',
+  }))
+  const app = await setup(t, {
+    clock: () => now, oidc: { origin: issuer, signingJwk }, accountConsentOrigin: mainSite,
+    verifyAccount: async proof => ({ status: 'ok', uid: proof.split('.')[2], expiresAt: now + 1800000 }),
+    accountReader: {
+      async list(uid, before, count) {
+        if (uid === 'pending') {
+          started.resolve()
+          await resume.promise
+          return rows
+        }
+        if (uid === 'unavailable') throw new Error('sensitive source error')
+        if (uid !== 'alpha') return []
+        return rows.filter(row => !before || row.id < before).slice(0, count)
+      },
+      async close() {},
+    },
+  })
+  const owner = await admin(app)
+  const settings = { ...defaultToken, minute_limit: 3, oauth_redirect_uri: website, oauth_popup_origin: website }
+  const make = oauth_popup_origin => owner('POST', '/manage/tokens', { ...settings, oauth_popup_origin })
+  for (const invalid of ['http://shop.example.org', website + '/', website + '/path', website + '?x', 'https://*.example.org', 'https://user@shop.example.org']) {
+    assert.equal((await make(invalid)).statusCode, 400)
+  }
+  const { token, plaintext } = (await make(website)).json()
+  const second = (await make(other)).json().token
+  const clientId = token.oauth_popup_client_id
+  assert.notEqual(clientId, token.oauth_client_id)
+  const docs = (await fetchWith(app, plaintext, '/api/docs')).json()
+  assert.equal(docs.oauthPopupClientId, clientId)
+  assert.equal(docs.oauthPopupOrigin, website)
+  assert.equal(docs.popupEnabled, true)
+  const sdk = await app.inject({ url: '/sdk.js', headers: { host: apiHost } })
+  assert.match(sdk.headers['content-type'], /javascript/)
+  assert.ok(sdk.body.includes(origin + '/api/ws/me/decks'))
+  assert.doesNotMatch(sdk.body, /\/v\d+\//)
+  assert.ok(!sdk.body.includes(plaintext))
+  const request = (method, url, payload, headers = {}) => app.inject({ method, url, payload, headers: { host, ...headers } })
+  const discovery = (await request('GET', '/.well-known/openid-configuration')).json()
+  assert.deepEqual(discovery.scopes_supported, ['openid', 'decks.read'])
+  const verifier = secret()
+  const query = {
+    client_id: clientId, redirect_uri: website, response_type: 'code', response_mode: 'web_message', scope: 'decks.read',
+    state: secret(), nonce: secret(), code_challenge_method: 'S256', code_challenge: createHash('sha256').update(verifier).digest('base64url'),
+  }
+  const start = overrides => request('GET', '/oauth/authorize?' + new URLSearchParams({ ...query, ...overrides }))
+  for (const overrides of [{ client_id: token.oauth_client_id }, { redirect_uri: other }, { response_mode: 'query' },
+    { scope: 'openid' }, { code_challenge_method: 'plain' }, { client_id: second.oauth_popup_client_id }]) {
+    assert.equal((await start(overrides)).statusCode, 400)
+  }
+  async function consent(uid = 'alpha', openid = false) {
+    const begin = await start(openid ? { scope: 'openid', client_id: token.oauth_client_id, response_mode: 'query' } : {})
+    assert.equal(begin.statusCode, 302, begin.body)
+    const url = '/oauth/requests/' + new URL(begin.headers.location).searchParams.get('request')
+    const headers = { origin: mainSite, cookie: begin.headers['set-cookie'].split(';')[0] }
+    const info = (await request('GET', url, undefined, headers)).json()
+    const result = (await request('POST', url, uid ? { approve: true, idToken: 'signed.in.' + uid } : { approve: false }, headers)).json()
+    if (openid) return new URL(result.redirect).searchParams.get('code')
+    assert.equal(info.scope, 'decks.read')
+    assert.equal(info.responseMode, 'web_message')
+    assert.equal(info.callbackOrigin, website)
+    assert.deepEqual(Object.keys(result), ['origin', 'message'])
+    assert.equal(result.origin, website)
+    assert.equal(result.message.state, query.state)
+    assert.equal(result.message.type, 'bottleneko:oauth')
+    if (!uid) assert.equal(result.message.error, 'access_denied')
+    return result.message.code
+  }
+  const exchange = (code, overrides = {}, headers = { origin: website }) => request('POST', '/oauth/token', new URLSearchParams({
+    grant_type: 'authorization_code', code, code_verifier: verifier, client_id: clientId, redirect_uri: website, ...overrides,
+  }).toString(), { 'content-type': 'application/x-www-form-urlencoded', ...headers })
+  const lookup = (access, suffix = '', source) => app.inject({
+    url: path + suffix, headers: { host: apiHost, authorization: 'Bearer ' + access, ...(source && { origin: source }) },
+  })
+  const basic = { authorization: 'Basic ' + Buffer.from(token.oauth_client_id + ':' + plaintext).toString('base64') }
+  const backend = await consent('alpha', true)
+  assert.equal((await exchange(backend)).statusCode, 400)
+  const login = (await exchange(backend, { client_id: token.oauth_client_id }, basic)).json()
+  assert.equal(login.scope, 'openid')
+  assert.equal((await lookup(login.access_token)).statusCode, 401)
+  assert.equal((await lookup(plaintext)).statusCode, 401)
+  await consent(null)
+  const code = await consent()
+  assert.equal((await exchange(code, {}, {})).statusCode, 401)
+  assert.equal((await exchange(code, {}, { origin: other })).statusCode, 401)
+  assert.equal((await exchange(code, { code_verifier: secret() })).json().error, 'invalid_grant')
+  assert.equal((await exchange(code, { client_id: token.oauth_client_id }, basic)).json().error, 'invalid_grant')
+  const issued = await exchange(code)
+  assert.equal(issued.headers['access-control-allow-origin'], website)
+  assert.equal(issued.headers['access-control-allow-credentials'], undefined)
+  assert.equal((await exchange(code)).statusCode, 400)
+  const { access_token: access, ...metadata } = issued.json()
+  assert.deepEqual(metadata, { token_type: 'Bearer', scope: 'decks.read', expires_in: 900 })
+  assert.equal((await fetchWith(app, access, '/api/docs')).statusCode, 401)
+  assert.equal((await fetchWith(app, access, '/api/ws/decks/PRIVATE2026')).statusCode, 401)
+  const preflight = source => app.inject({ method: 'OPTIONS', url: path, headers: { host: apiHost, origin: source } })
+  assert.equal((await preflight(website)).statusCode, 204)
+  const oldList = '/v2/ws/me/decks'
+  const oldPreflight = await app.inject({ method: 'OPTIONS', url: oldList, headers: { host: apiHost, origin: website } })
+  assert.equal(oldPreflight.statusCode, 204)
+  assert.equal(oldPreflight.headers['access-control-allow-origin'], website)
+  const untrusted = await preflight(website + '.evil.test')
+  assert.equal(untrusted.statusCode, 403)
+  assert.equal(untrusted.headers['access-control-allow-origin'], undefined)
+  assert.equal((await lookup(access, '', other)).statusCode, 401)
+  for (const value of ['?uid=beta', '?limit=101', '?limit=0', '?cursor=garbage', '?limit=1&limit=2']) {
+    assert.equal((await lookup(access, value)).statusCode, 400)
+  }
+  const first = await lookup(access, '?limit=2', website)
+  assert.equal(first.headers['cache-control'], 'no-store')
+  assert.equal(first.headers['access-control-allow-origin'], website)
+  assert.deepEqual(first.json().decks.map(d => d.code), ['PUBLIC', 'PRIVATE'])
+  assert.deepEqual(Object.keys(first.json().decks[1]), ['code', 'title', 'visibility', 'updatedAt'])
+  const next = '?cursor=' + first.json().nextCursor
+  const beta = (await exchange(await consent('beta'))).json().access_token
+  assert.equal((await lookup(beta, next)).statusCode, 400)
+  assert.deepEqual((await lookup(beta)).json(), { decks: [], nextCursor: null })
+  const last = (await app.inject({ url: oldList + next, headers: {
+    host: apiHost, origin: website, authorization: 'Bearer ' + access,
+  } })).json()
+  assert.equal(last.decks[0].code, 'LEGACY')
+  assert.equal(last.nextCursor, null)
+  assert.equal((await lookup(access)).statusCode, 429)
+  assert.equal((await fetchWith(app, plaintext, '/api/ws/decks/DEMO2026')).statusCode, 429)
+  const logs = (await owner('GET', '/manage/usage')).json().logs.filter(log => log.route === path)
+  assert.equal(logs.reduce((total, log) => total + log.charged, 0), 3)
+  assert.doesNotMatch(JSON.stringify(logs), /"alpha"|"beta"|"PRIVATE"|bn_user_|cursor=/)
+  assert.ok(!JSON.stringify(logs).includes(first.json().nextCursor))
+  const revoke = await request('POST', '/oauth/account/grants', { idToken: 'signed.in.alpha', revokeClientId: clientId }, { origin: mainSite })
+  assert.deepEqual(revoke.json().grants.map(row => row.scope), ['openid'])
+  assert.equal((await lookup(access)).statusCode, 401)
+  now += 60000
+  assert.equal((await lookup(beta)).statusCode, 200)
+  const outage = (await exchange(await consent('unavailable'))).json().access_token
+  const failed = await lookup(outage)
+  assert.equal(failed.statusCode, 503)
+  assert.doesNotMatch(failed.body, /sensitive/)
+  now += 14 * 60000
+  assert.equal((await lookup(beta)).statusCode, 401)
+  const pending = (await exchange(await consent('pending'))).json().access_token
+  const inFlight = lookup(pending).then(response => response)
+  await started.promise
+  await request('POST', '/oauth/account/grants', { idToken: 'signed.in.pending', revokeClientId: clientId }, { origin: mainSite })
+  resume.resolve()
+  const cancelled = await inFlight
+  assert.equal(cancelled.statusCode, 401)
+  assert.doesNotMatch(cancelled.body, /PRIVATE/)
+  const manage = '/manage/tokens/' + token.id
+  const paused = (await exchange(await consent())).json().access_token
+  await owner('POST', manage + '/pause')
+  await owner('POST', manage + '/resume')
+  assert.equal((await lookup(paused)).statusCode, 401)
+  const rotated = (await exchange(await consent())).json().access_token
+  const replacement = (await owner('POST', manage + '/rotate')).json().token
+  assert.equal(replacement.oauth_popup_client_id, clientId)
+  assert.equal((await lookup(rotated)).statusCode, 401)
+  const changed = (await exchange(await consent())).json().access_token
+  const updated = await owner('PUT', '/manage/tokens/' + replacement.id, { ...settings, oauth_popup_origin: other })
+  assert.equal(updated.statusCode, 200)
+  assert.notEqual(updated.json().token.oauth_popup_client_id, clientId)
+  assert.equal((await lookup(changed)).statusCode, 401)
+  assert.equal((await start({})).statusCode, 400)
+})
+
+test('developer management is application-scoped and allows only the first SDK site registration', async t => {
+  const { privateKey } = await generateKeyPair('RS256', { extractable: true })
+  const signingJwk = { ...await exportJWK(privateKey), kid: 'sdk-site' }
+  const app = await setup(t, {
+    oidc: { origin: 'https://auth.example.test', signingJwk }, accountConsentOrigin: 'https://example.test',
+    verifyAccount: async () => ({ status: 'invalid' }),
+    accountReader: { async list() { throw new Error('no deck access during registration') }, async close() {} },
+  })
+  const { owner, token, plaintext } = await create(app)
+  const other = (await owner('POST', '/manage/tokens', { ...defaultToken, label: 'Other app' })).json()
+  const site = 'https://shop.example.org:8443'
+  const secondSite = 'https://another.example.org'
+  const profile = value => fetchWith(app, value, '/api/developer')
+  const enroll = (value, website, extra = {}, source = origin) => app.inject({
+    method: 'POST', url: '/api/developer/sdk', payload: { origin: website, ...extra },
+    headers: { origin: source, authorization: 'Bearer ' + value },
+  })
+  assert.equal((await app.inject({ url: '/api/developer' })).statusCode, 401)
+  assert.equal((await enroll('bn_user_test_' + secret(), site)).statusCode, 401)
+  assert.equal((await enroll(plaintext, site, {}, secondSite)).statusCode, 403)
+  const initial = await profile(plaintext)
+  assert.equal(initial.headers['cache-control'], 'no-store')
+  assert.equal(initial.json().popupRegistration, 'available')
+  assert.equal(initial.json().oauthPopupClientId, undefined)
+  assert.ok(!initial.body.includes(plaintext) && !initial.body.includes('Other app'))
+  assert.equal((await fetchWith(app, plaintext, '/api/docs')).json().oauthPopupClientId, undefined)
+  for (const invalid of ['http://shop.example.org', site + '/path', site + '?x=1', site + '#a', 'https://*.example.org', 'https://user@shop.example.org']) {
+    assert.equal((await enroll(other.plaintext, invalid)).statusCode, 400)
+  }
+  assert.equal((await enroll(other.plaintext, site, { tokenId: token.id })).statusCode, 400)
+  const results = await Promise.all([site, secondSite].map(website => enroll(plaintext, website)))
+  assert.deepEqual(results.map(r => r.statusCode).sort(), [200, 409])
+  const registered = results.find(r => r.statusCode === 200).json()
+  const { oauthPopupOrigin: savedSite, oauthPopupClientId: clientId } = registered
+  assert.match(clientId, /^[a-f0-9-]{36}$/)
+  assert.equal(registered.popupRegistration, 'active')
+  const retry = await app.inject({ method: 'POST', url: '/v1/developer/sdk', payload: { origin: savedSite },
+    headers: { origin, authorization: 'Bearer ' + plaintext } })
+  assert.deepEqual(retry.json(), registered)
+  assert.deepEqual((await enroll(plaintext, savedSite)).json(), registered)
+  assert.equal((await profile(other.plaintext)).json().popupRegistration, 'available')
+  const saved = (await profile(plaintext)).json()
+  assert.equal(saved.oauthPopupClientId, clientId)
+  assert.equal(saved.usage.limits.perDay.used, 0)
+  assert.equal((await fetchWith(app, plaintext, '/api/docs')).json().oauthPopupClientId, clientId)
+  const path = '/manage/tokens/' + token.id
+  const audit = (await owner('GET', path + '/history')).json().events
+  assert.equal(audit.filter(event => event.event === 'sdk_registered').length, 1)
+  await owner('POST', path + '/pause')
+  assert.equal((await enroll(plaintext, savedSite)).statusCode, 401)
+  assert.equal((await profile(plaintext)).statusCode, 401)
+  await owner('POST', path + '/resume')
+  await owner('PUT', path, { ...defaultToken, oauth_popup_origin: null })
+  assert.equal((await profile(plaintext)).json().popupRegistration, 'locked')
+  assert.equal((await enroll(plaintext, site)).statusCode, 403)
+  const replacement = (await owner('POST', path + '/rotate')).json()
+  assert.equal((await profile(plaintext)).statusCode, 401)
+  assert.equal((await enroll(replacement.plaintext, site)).statusCode, 403)
+  await owner('PUT', '/manage/tokens/' + replacement.token.id, { ...defaultToken, oauth_popup_origin: site })
+  const restored = (await profile(replacement.plaintext)).json()
+  assert.equal(restored.popupRegistration, 'active')
+  assert.notEqual(restored.oauthPopupClientId, clientId)
+  for (let n = 0; n < 3; n++) assert.equal((await enroll(other.plaintext, secondSite)).statusCode, 200)
+  assert.equal((await enroll(other.plaintext, secondSite)).statusCode, 429)
+})
+
+test('disabled SDK environments still allow viewing the developer profile', async t => {
+  const app = await setup(t)
+  const { plaintext } = await create(app)
+  const headers = { origin, authorization: 'Bearer ' + plaintext }
+  const profile = await app.inject({ url: '/api/developer', headers })
+  assert.equal(profile.json().popupRegistration, 'disabled')
+  const result = await app.inject({ method: 'POST', url: '/api/developer/sdk', headers, payload: { origin: 'https://shop.example.org' } })
+  assert.equal(result.statusCode, 404)
+  assert.equal((await fetchWith(app, plaintext, '/api/docs')).json().oauthPopupClientId, undefined)
 })

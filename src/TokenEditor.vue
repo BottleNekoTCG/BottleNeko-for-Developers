@@ -1,5 +1,5 @@
 <script setup>
-import { nextTick, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { KeyRound, X } from '@lucide/vue'
 
 const props = defineProps({ token: Object, application: Object, save: Function })
@@ -9,6 +9,7 @@ const busy = ref(false)
 const message = ref('')
 const token = props.token
 const submission = props.application?.submission
+const applicationName = submission?.service ?? token?.application_name
 const needsCommercialApproval = Boolean(submission?.commercial)
 
 function localDate(timestamp) {
@@ -24,8 +25,19 @@ const form = reactive({
   purpose: token?.purpose ?? submission?.purpose ?? '',
   minute_limit: token?.minute_limit ?? 30,
   day_limit: token?.day_limit ?? submission?.daily_estimate ?? 1000,
+  oauth_popup_origin: token?.oauth_popup_origin ?? '',
+  oauth_redirect_uri: token?.oauth_redirect_uri ?? '',
   expiry: localDate(token?.expires_at),
 })
+const websiteChanged = computed(() => token && form.oauth_popup_origin.trim() !== (token.oauth_popup_origin ?? ''))
+const loginChanged = computed(() => token && (websiteChanged.value || form.oauth_redirect_uri.trim() !== (token.oauth_redirect_uri ?? '')))
+
+function validOrigin(origin) {
+  try {
+    const url = new URL(origin)
+    return url.protocol === 'https:' && url.origin === origin && !url.hostname.includes('*')
+  } catch { return false }
+}
 
 onMounted(async () => {
   await nextTick()
@@ -36,8 +48,18 @@ async function submit() {
   busy.value = true
   message.value = ''
   try {
-    const { expiry, ...details } = form
-    await props.save({ ...details, expires_at: expiry ? new Date(expiry).getTime() : null })
+    const { expiry, oauth_popup_origin, ...details } = form
+    const origin = oauth_popup_origin.trim()
+    if (origin && !validOrigin(origin)) {
+      message.value = '請填入完整的 HTTPS 網站來源，例如 https://shop.example.com，請勿加上路徑或結尾斜線。'
+      return
+    }
+    await props.save({
+      ...details,
+      ...(!submission && { oauth_popup_origin: origin || null }),
+      oauth_redirect_uri: details.oauth_redirect_uri.trim() || null,
+      expires_at: expiry ? new Date(expiry).getTime() : null,
+    })
     emit('close')
   } catch (error) { message.value = error.message }
   finally { busy.value = false }
@@ -54,7 +76,9 @@ async function submit() {
         <p v-else>{{ token ? '可調整用量上限及到期時間。' : '發放 token 後即可使用最新版 API 與文件。' }}</p>
         <p v-if="submission">核准通知會寄到申請人填寫的 {{ submission.contact_email }}。</p>
         <div class="editor-grid">
-          <label>Token 名稱<input v-model="form.label" placeholder="例如 牌組匯入" maxlength="80" required /></label>
+          <label v-if="applicationName" class="wide">應用名稱<input :value="applicationName" readonly aria-describedby="name-locked" /></label>
+          <p v-if="applicationName" id="name-locked" class="wide name-help">由開發者申請時設定，換發 token 會核對此名稱，無法更改。<template v-if="form.label !== applicationName">原 Token 名稱「{{ form.label }}」維持不變。</template></p>
+          <label v-else>Token 名稱<input v-model="form.label" placeholder="例如 牌組匯入" maxlength="80" required /></label>
           <label>開發者<input v-model="form.partner" placeholder="開發者或組織名稱" maxlength="120" required /></label>
           <label class="wide">聯絡方式 <small>選填</small><input v-model="form.contact" placeholder="電子郵件或聯絡人" maxlength="160" /></label>
           <label class="wide">核准用途 <small>{{ needsCommercialApproval ? '商用必填' : '選填' }}</small><textarea v-model="form.purpose" :readonly="Boolean(token?.commercial)" :required="needsCommercialApproval" maxlength="500" rows="2" placeholder="例如 店內商品比對，試行用途" /></label>
@@ -64,6 +88,19 @@ async function submit() {
           <label>每分鐘上限<input v-model.number="form.minute_limit" type="number" min="1" max="10000" required /></label>
           <label>每日上限<input v-model.number="form.day_limit" type="number" min="1" max="1000000" required /></label>
           <label class="wide">到期時間 <small>選填，使用瀏覽器當地時間</small><input v-model="form.expiry" type="datetime-local" /></label>
+          <label v-if="!submission" class="wide">貓罐子登入網站來源（瀏覽器 SDK） <small>選填。請先確認網站及用途。開通後，使用者可授權此網站唯讀取用自己的牌組列表，包含私人牌組。</small>
+            <input v-model="form.oauth_popup_origin" type="url" placeholder="https://shop.example.com" maxlength="500" autocapitalize="none" spellcheck="false" />
+          </label>
+          <p v-if="token?.oauth_popup_origin && !websiteChanged" class="wide">SDK clientId <code>{{ token.oauth_popup_client_id }}</code></p>
+          <small v-if="token?.oauth_popup_origin" class="wide">清空網站來源並儲存會停用 SDK。開發者將無法自行重新登記，須由管理員恢復。</small>
+          <label class="wide">貓罐子登入回呼網址（後端 OIDC） <small>選填。僅供後端驗證身分。</small>
+            <input v-model="form.oauth_redirect_uri" type="url" placeholder="https://app.example.com/bottleneko/callback" maxlength="500" />
+          </label>
+          <p v-if="token?.oauth_redirect_uri" class="wide">OIDC client_id <code>{{ token.oauth_client_id }}</code></p>
+          <small v-if="loginChanged && (token.oauth_popup_origin || token.oauth_redirect_uri)" class="wide">
+            儲存後，這個應用的現有登入授權將失效，使用者須重新授權。
+            <template v-if="websiteChanged && form.oauth_popup_origin.trim()">請通知開發者重新開啟文件，改用新的 SDK clientId。</template>
+          </small>
         </div>
         <p v-if="message" class="feedback error" role="alert">{{ message }}</p>
       </div>

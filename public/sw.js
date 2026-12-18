@@ -1,8 +1,8 @@
 const cachePrefix = 'bottleneko-developers-offline-'
-const cacheName = cachePrefix + '2'
+const cacheName = cachePrefix + '4'
 const offlinePage = '/pwa/offline.html'
 const offlineIcon = '/pwa/icon-192.png'
-const publicPages = new Set(['/', '/docs', '/docs/ai', '/changelog', '/feedback', '/apply', '/claim'])
+const publicPages = new Set(['/', '/developer', '/docs', '/docs/ai', '/changelog', '/feedback', '/apply', '/claim', '/recover'])
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
@@ -25,7 +25,7 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url)
   if (request.method !== 'GET' || url.origin !== self.location.origin) return
 
-  if (request.mode === 'navigate' && (publicPages.has(url.pathname) || /^\/admin(?:\/|$)/.test(url.pathname))) {
+  if (request.mode === 'navigate' && (publicPages.has(url.pathname) || /^\/(?:admin|legal)(?:\/|$)/.test(url.pathname))) {
     event.respondWith(fetch(request).catch(async () => {
       return await caches.match(offlinePage, { cacheName }) ?? Response.error()
     }))

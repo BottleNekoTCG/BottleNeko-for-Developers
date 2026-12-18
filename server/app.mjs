@@ -8,19 +8,25 @@ import { createFixtureReader, createPostgresReader, deckCardList, deckResponse, 
 import { batchDeckLimit, deckCodePattern, deckFormats, developerApiVersion, documentCatalog, openApi, publicDeckOperations, usageOperation } from './catalog.mjs'
 import { discoveryHeaders, machineChangelog, machineGuide, publicAiIndex, publicAiPage, publicApiCatalog } from './machine-docs.mjs'
 import { createBottleNekoMcp } from './mcp.mjs'
+import { resolveApiUrl } from './api-compat.mjs'
 import { adminRoutes } from '../shared/admin-routes.mjs'
 import { openStore, recoveryVerificationContext } from './store.mjs'
 import { applicationSender } from './application-mail.mjs'
 import { applicationChallenge } from './application-challenge.mjs'
+import { registerSeo } from './seo.mjs'
+import { publicPages, privatePages } from '../shared/site-pages.mjs'
 import { legalPages } from './legal.mjs'
 import { legalVersion } from '../shared/legal.mjs'
-import { changelogMarkdownPath, changelogPath } from '../shared/api-changelog.mjs'
+import { changelogMarkdownPath } from '../shared/api-changelog.mjs'
 import { feedbackPath, feedbackRepository, feedbackTypes } from '../shared/feedback.mjs'
 import { feedbackPublisher } from './feedback-publisher.mjs'
 import { applicationMailbox } from '../shared/application-identity.mjs'
 import { recoveryClaimPrefix, recoveryPath } from '../shared/token-recovery.mjs'
+import { createAccountReader, registerAccountDecks } from './account-decks.mjs'
+import { accountRedirect, popupOrigin, createOidcIssuer, registerAccountRoutes } from './account-routes.mjs'
+import { oidcPaths } from '../shared/oidc.mjs'
 
-const paths = ['/', '/docs', changelogPath, feedbackPath, '/apply', '/claim', recoveryPath, ...Object.values(adminRoutes)]
+const paths = [...Object.keys(publicPages), ...Object.keys(privatePages), ...Object.values(adminRoutes)]
 const batchConcurrency = 4
 const daySeconds = 24 * 60 * 60
 const adminSessionLifetime = 400 * daySeconds
@@ -36,6 +42,7 @@ const pwaFiles = {
 const loginSchema = z.object({ password: z.string().min(1).max(256) }).strict()
 const firebaseProofSchema = z.object({ idToken: z.string().max(16_384).regex(/^[\w-]+\.[\w-]+\.[\w-]+$/) }).strict()
 const claimSchema = z.object({ code: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict()
+const sdkRegistrationSchema = z.object({ origin: popupOrigin }).strict()
 const reissueSchema = z.object({ tokenId: z.uuid() }).strict()
 const mailSetupSchema = z.object({
   appPassword: z.string().transform((value) => value.replace(/\s/g, '')).pipe(z.string().regex(/^[a-zA-Z0-9]{16}$/)),
@@ -52,6 +59,8 @@ const tokenSchema = z.object({
   contact: z.string().trim().max(160),
   purpose: z.string().trim().max(500),
   commercial: z.boolean().optional(),
+  oauth_popup_origin: popupOrigin.nullable().optional(),
+  oauth_redirect_uri: accountRedirect.nullable().optional(),
   scopes: z.array(z.string().max(80)).max(16).optional(), // Accept payloads from management tabs opened before this release.
   minute_limit: z.number().int().min(1).max(10000),
   day_limit: z.number().int().min(1).max(1000000),
@@ -103,6 +112,8 @@ export async function buildApp(config) {
   const applicationReviewEmail = applicationEmail.parse(config.applicationReviewEmail || applicationSender)
   if (mode === 'live' && !firebaseOwner) throw new Error('正式管理台需要 Firebase 管理員身分。')
   const clock = config.clock ?? Date.now
+  const issuer = config.oidc && await createOidcIssuer({ ...config.oidc, subjectKey: tokenEncryptionKey, clock })
+  const issuerHost = issuer ? new URL(issuer.origin).host : null
   const botProtection = applicationChallenge(tokenEncryptionKey)
   const feedbackChallenge = applicationChallenge(tokenEncryptionKey, 'feedback')
   const feedbackKey = config.feedbackSyncKey
@@ -116,6 +127,9 @@ export async function buildApp(config) {
     .replace("connect-src 'self'", "connect-src 'self' https://identitytoolkit.googleapis.com https://securetoken.googleapis.com")
     .concat(`; frame-src https://${firebaseOwner.publicConfig.authDomain}`)
   const reader = config.reader ?? (mode === 'test' ? createFixtureReader() : createPostgresReader(config.wsDatabaseUrl))
+  const accountReader = config.accountReader ?? (config.accountDatabaseUrl && createAccountReader(config.accountDatabaseUrl))
+  const verifyAccount = config.verifyAccount ?? (firebaseOwner?.verifyAccount && ((token) => firebaseOwner.verifyAccount(token, clock())))
+  const popupEnabled = Boolean(accountReader && issuer && verifyAccount && config.accountConsentOrigin)
   const store = openStore(filename, { mode, retentionDays, tokenEncryptionKey, clock })
   store.prune()
   const pruneTimer = setInterval(() => {
@@ -123,13 +137,14 @@ export async function buildApp(config) {
   }, 60 * 60 * 1000).unref()
 
   const app = Fastify({
+    rewriteUrl: resolveApiUrl,
     bodyLimit: 24 * 1024,
     logger: config.logger ?? false,
     logController: new LogController({ disableRequestLogging: true }),
     requestIdHeader: false,
     genReqId: () => randomUUID(),
   })
-  const mcp = createBottleNekoMcp(app, { origin, mode })
+  const mcp = createBottleNekoMcp(app, { origin, mode, issuer: issuer?.origin })
   const publisher = config.githubFeedback && feedbackPublisher({ store, github: config.githubFeedback, logger: app.log })
   const allowedMcpHost = new URL(origin).host
   let submissionMailTimer
@@ -150,16 +165,21 @@ export async function buildApp(config) {
     await submissionMailRun
     await publisher?.close()
     await mcp.close()
+    await accountReader?.close()
     await reader.close()
     store.close()
   })
-  app.addHook('onRequest', async (_request, reply) => {
+  app.addHook('onRequest', async (request, reply) => {
     reply.header('Cache-Control', 'no-store')
     reply.header('Referrer-Policy', 'no-referrer')
     reply.header('X-Content-Type-Options', 'nosniff')
     reply.header('X-Frame-Options', 'DENY')
     reply.header('Content-Security-Policy', csp)
     if (secureCookies) reply.header('Strict-Transport-Security', 'max-age=31536000')
+    const path = request.url.split('?', 1)[0]
+    if (request.headers.host?.toLowerCase() === issuerHost && !path.startsWith('/oauth/') && path !== oidcPaths.discovery) {
+      return error(reply, 404, 'NOT_FOUND', '找不到對應的服務。')
+    }
   })
   app.addHook('onSend', async (request, reply, payload) => {
     if (request.access?.tracked) {
@@ -376,7 +396,7 @@ export async function buildApp(config) {
     if (delivery.status !== 'ready') return delivery.status
     try {
       await applicationMail.send(store.readMailPassword(), {
-        id, to: delivery.to, expiresAt: delivery.expiresAt,
+        id, to: delivery.to, service: delivery.service, expiresAt: delivery.expiresAt,
         reissued: delivery.reissued,
         claimUrl: `${origin}/claim#${delivery.code}`,
         docsUrl: `${origin}/docs`,
@@ -443,7 +463,8 @@ export async function buildApp(config) {
 
   app.get('/health', async () => ({ status: 'ok', mode }))
   app.get(changelogMarkdownPath, async (_request, reply) => reply.type('text/markdown; charset=utf-8').send(machineChangelog(origin)))
-  for (const { id, version, path, html } of await legalPages()) {
+  const seo = await registerSeo(app, origin, serveWeb)
+  for (const { id, version, path, html } of await legalPages(seo.legalHead)) {
     if (version === legalVersion) app.get('/legal/' + id, async (_request, reply) => reply.redirect(path))
     app.get(path, async (_request, reply) => reply.type('text/html; charset=utf-8').send(html))
   }
@@ -617,9 +638,9 @@ export async function buildApp(config) {
     if (limitPublic(request, reply, 'application-claim')) return
     const payload = validate(claimSchema, request.body, reply)
     if (!payload) return
-    const token = store.claimApplication(payload.code)
-    if (!token) return error(reply, 404, 'CLAIM_UNAVAILABLE', '領取連結已使用或失效。可從平台自助補發。')
-    return { token }
+    const claim = store.claimApplication(payload.code)
+    if (!claim) return error(reply, 404, 'CLAIM_UNAVAILABLE', '領取連結已使用或失效。可從平台自助補發。')
+    return claim
   })
   app.get('/manage/usage', { preHandler: admin }, async (request, reply) => {
     const args = validate(usageSchema, request.query, reply)
@@ -663,19 +684,46 @@ export async function buildApp(config) {
     .header('Link', discoveryLinks)
     .type('text/plain; charset=utf-8')
     .send(publicAiIndex(origin)))
+  const aiPage = publicAiPage(seo.aiHead)
   app.get('/docs/ai', async (_request, reply) => reply
     .header('Link', discoveryLinks)
     .type('text/html; charset=utf-8')
-    .send(publicAiPage()))
-  app.get('/v1/docs', { exposeHeadRoute: false, preHandler: authorize('/v1/docs') }, async (request) => documentCatalog(request.access, origin, mode))
-  app.get('/v1/docs/guide.md', { exposeHeadRoute: false, preHandler: authorize('/v1/docs/guide.md') }, async (_request, reply) => {
-    return reply.type('text/markdown; charset=utf-8').send(machineGuide(origin))
+    .send(aiPage))
+  app.get('/api/developer', { exposeHeadRoute: false, preHandler: authorize('/api/developer', { includeUsage: true }) }, async (request) => {
+    const { label, minuteLimit, dayLimit, expiresAt, usage, popupRegistration, oauthPopupOrigin, oauthPopupClientId } = request.access
+    return { label, minuteLimit, dayLimit, expiresAt, usage, popupEnabled, oauthPopupOrigin, oauthPopupClientId,
+      popupRegistration: popupEnabled ? popupRegistration : 'disabled' }
   })
-  app.get('/v1/docs/openapi.json', { exposeHeadRoute: false, preHandler: authorize('/v1/docs/openapi.json') }, async (_request, reply) => {
+  app.post('/api/developer/sdk', { preHandler: [sameOrigin, authorize('/api/developer/sdk')] }, async (request, reply) => {
+    if (!popupEnabled) return error(reply, 404, 'SDK_UNAVAILABLE', '此環境尚未開放貓罐子登入。')
+    const { tokenId } = request.access
+    if (limit(reply, 'sdk-registration:' + tokenId, 10)) return
+    const data = sdkRegistrationSchema.safeParse(request.body)
+    if (!data.success) return error(reply, 400, 'INVALID_INPUT', '請填入完整的 HTTPS 網站來源，不含路徑、查詢參數或結尾斜線。')
+    const result = store.registerSdk(tokenId, data.data.origin)
+    if (result.status === 401) return error(reply, 401, 'INVALID_TOKEN', 'Token 無效或已停用。')
+    if (result.status === 403) return error(reply, 403, 'SDK_LOCKED', '管理員已停用此應用的貓罐子登入。如需重新啟用，請聯絡管理員。')
+    if (result.status === 409) return error(reply, 409, 'SDK_ALREADY_REGISTERED', '此應用已登記其他網站。如需變更，請聯絡管理員。')
+    return { popupRegistration: 'active', oauthPopupOrigin: data.data.origin, oauthPopupClientId: result.clientId }
+  })
+  app.get('/api/docs', { exposeHeadRoute: false, preHandler: authorize('/api/docs') }, async (request) => documentCatalog(request.access, origin, mode, issuer?.origin ?? null, popupEnabled))
+  app.get('/api/docs/guide.md', { exposeHeadRoute: false, preHandler: authorize('/api/docs/guide.md') }, async (_request, reply) => {
+    return reply.type('text/markdown; charset=utf-8').send(machineGuide(origin, issuer?.origin))
+  })
+  app.get('/api/docs/openapi.json', { exposeHeadRoute: false, preHandler: authorize('/api/docs/openapi.json') }, async (_request, reply) => {
     reply.header('Content-Disposition', 'attachment; filename="bottleneko-openapi.json"')
-    return openApi(origin, mode)
+    return openApi(origin, mode, issuer?.origin)
   })
   app.get(usageOperation.path, { exposeHeadRoute: false, preHandler: authorize(usageOperation.path, { includeUsage: true }) }, async (request) => request.access.usage)
+  registerAccountDecks(app, {
+    store, reader: popupEnabled ? accountReader : null, issuer, consentOrigin: config.accountConsentOrigin,
+    origin, mode, error, validate, tokenEncryptionKey,
+  })
+  registerAccountRoutes(app, {
+    accounts: store.accounts, consentOrigin: config.accountConsentOrigin, issuer,
+    verifyAccount, popupEnabled,
+    mode, error, validate, limitPublic,
+  })
   app.route({
     method: ['GET', 'DELETE'], url: '/mcp', exposeHeadRoute: false,
     preHandler: [trustedMcpRequest, authorize('/mcp')],
@@ -691,6 +739,7 @@ export async function buildApp(config) {
       parsedBody: request.body,
       authInfo: {
         token: request.headers.authorization.slice(7), clientId: request.access.tokenId, scopes: [],
+        extra: { resourceUri: request.body?.method === 'resources/read' ? request.body.params?.uri : undefined },
       },
     })
     for (const [name, value] of response.headers) {
@@ -756,7 +805,7 @@ export async function buildApp(config) {
 
   if (serveWeb) {
     const root = new URL('../dist/', import.meta.url)
-    const index = await readFile(new URL('index.html', root)).catch(() => {
+    const index = await readFile(new URL('index.html', root), 'utf8').catch(() => {
       throw new Error('請先執行 npm run build。')
     })
     const assetsPath = new URL('assets/', root)
@@ -777,6 +826,7 @@ export async function buildApp(config) {
       app.get(path, async (_request, reply) => reply.type(type).send(file))
     }
     for (const path of paths) {
+      const html = seo.page(index, path)
       app.get(path, async (_request, reply) => {
         if (path === '/' || path === '/docs') reply.header('Link', discoveryLinks)
         if (path === '/apply' || path === recoveryPath || path === feedbackPath) reply.header('Content-Security-Policy', csp + "; worker-src 'self' blob:")
@@ -785,7 +835,7 @@ export async function buildApp(config) {
           reply.header('Referrer-Policy', 'strict-origin-when-cross-origin')
           reply.header('Cross-Origin-Opener-Policy', 'same-origin-allow-popups')
         }
-        return reply.type('text/html; charset=utf-8').send(index)
+        return reply.type('text/html; charset=utf-8').send(html)
       })
     }
   }

@@ -8,7 +8,7 @@ COPY public ./public
 COPY src ./src
 COPY shared ./shared
 COPY server/catalog.mjs ./server/catalog.mjs
-COPY scripts/check-api-changelog.mjs ./scripts/check-api-changelog.mjs
+COPY scripts/check-api-changelog.mjs scripts/published-api.json ./scripts/
 RUN npm run build && npm prune --omit=dev
 
 FROM node:24-bookworm-slim

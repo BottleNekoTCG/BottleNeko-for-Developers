@@ -1,6 +1,7 @@
 <script setup>
 import { onMounted, onUnmounted, ref } from 'vue'
 import { ArrowRight, Check, Clipboard, KeyRound } from '@lucide/vue'
+import ApplicationNameNotice from './ApplicationNameNotice.vue'
 import { copyText, request } from './client.js'
 import { recoveryClaimPrefix, recoveryPath, recoveryTitle } from '../shared/token-recovery.mjs'
 
@@ -8,6 +9,7 @@ const fragment = location.hash.slice(1)
 const recovery = fragment.startsWith(recoveryClaimPrefix)
 const code = ref(recovery ? fragment.slice(recoveryClaimPrefix.length) : fragment)
 const token = ref('')
+const applicationName = ref('')
 const errorMessage = ref('')
 const busy = ref(false)
 const copied = ref(false)
@@ -21,6 +23,7 @@ async function claim() {
   try {
     const result = await request('/onboarding/claim', { method: 'POST', body: { code: code.value } })
     token.value = result.token
+    applicationName.value = result.applicationName
     code.value = ''
     history.replaceState(history.state, '', location.pathname)
   } catch (error) { errorMessage.value = error.message }
@@ -36,6 +39,7 @@ async function copy() {
 
 function clear() {
   token.value = ''
+  applicationName.value = ''
   copied.value = false
 }
 onMounted(() => window.addEventListener('pagehide', clear))
@@ -50,12 +54,14 @@ onUnmounted(() => window.removeEventListener('pagehide', clear))
       <p v-if="token">請先複製 token 並存入後端的密鑰設定。離開畫面後，這組 token 不會再次顯示。</p>
       <p v-else-if="validLink && code">{{ recovery ? '成功領取新 token 時，舊 token 會立即失效。請準備好儲存新 token 並更新串接設定。' : '此連結只能領取一次。準備好儲存 token 後再繼續。' }}</p>
       <p v-else>請使用核准或換發通知中的一次性領取連結。</p>
+      <ApplicationNameNotice v-if="validLink" :name="applicationName">請保留申請確認信。</ApplicationNameNotice>
       <div v-if="token" class="stack article-actions">
         <label class="stack">API token<input ref="tokenField" :value="token" class="mono" readonly @focus="$event.target.select()" /></label>
         <div class="heading-actions">
           <button class="button primary" @click="copy"><Clipboard :size="16" /> {{ copied ? '已複製' : '複製 token' }}</button>
           <a class="button secondary" href="/docs">開啟 API 文件 <ArrowRight :size="16" /></a>
         </div>
+        <a class="text-link" href="/developer">前往開發者管理 <ArrowRight :size="16" /></a>
       </div>
       <button v-else-if="validLink && code" class="button primary article-actions" :disabled="busy" @click="claim">{{ busy ? '領取中…' : recovery ? '確認換發並領取' : '確認領取' }} <ArrowRight :size="16" /></button>
       <p v-if="errorMessage" class="feedback error" role="alert">{{ errorMessage }}</p>

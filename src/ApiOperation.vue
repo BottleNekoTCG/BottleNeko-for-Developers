@@ -1,18 +1,19 @@
 <script setup>
-import { computed, reactive, ref } from 'vue'
-import { Check, Clipboard, CodeXml, Play } from '@lucide/vue'
+import { computed, reactive, ref, watch } from 'vue'
+import { Play } from '@lucide/vue'
 import { operationPath } from '../shared/operation-path.mjs'
-import { copyText, request } from './client.js'
+import GuideCode from './GuideCode.vue'
+import { requestExamples } from './request-examples.js'
+import { request } from './client.js'
 
-const props = defineProps({ operation: { type: Object, required: true }, bearer: { type: String, required: true } })
-const emit = defineEmits(['access-failure'])
+const props = defineProps({ origin: { type: String, required: true }, operation: { type: Object, required: true }, bearer: { type: String, required: true } })
+const emit = defineEmits(['access-failure', 'usage-change'])
 const values = reactive(Object.fromEntries(
   props.operation.parameters
     .filter(({ schema }) => schema.enum)
     .map((parameter) => [inputId(parameter), parameter.schema.default]),
 ))
 const testing = ref(false)
-const copied = ref(false)
 const message = ref('')
 const result = ref(null)
 const codes = ref('')
@@ -30,61 +31,62 @@ function inputId(parameter) {
   return props.operation.id + '-' + parameter.in + '-' + parameter.name
 }
 
-async function copyExample() {
-  message.value = ''
-  try {
-    await copyText(props.operation.curl)
-    copied.value = true
-  } catch (error) { message.value = error.message }
-}
-
-async function testCall() {
-  testing.value = true
-  result.value = null
-  message.value = ''
-  const pathParams = {}
+const inputs = computed(() => {
+  const params = {}
   const query = {}
   for (const parameter of testParameters.value) {
     const value = String(values[inputId(parameter)] ?? '').trim()
-    if (parameter.in === 'path') pathParams[parameter.name] = value
+    if (parameter.in === 'path') params[parameter.name] = value
     else if (value) query[parameter.name] = value
   }
+  const batch = props.operation.body
+  const list = batch ? codes.value.split(/[\s,]+/).filter(Boolean) : [params.code]
+  const missing = props.operation.charged && !list[0]
+  const invalid = props.operation.charged && !missing && (
+    list.length > (props.operation.batchLimit ?? 1) || list.some(code => !/^[A-Za-z0-9_-]{1,100}$/.test(code))
+  )
+  const placeholder = batch ? batch.codes[0] : props.operation.parameters.find(p => p.name === 'code')?.example
+  const safe = missing || invalid ? [placeholder] : list
+  return {
+    path: operationPath(props.operation.path, { code: safe[0] }, query),
+    body: batch ? { codes: safe } : undefined,
+    invalid, missing,
+  }
+})
+const examples = computed(() => requestExamples(props.origin + inputs.value.path, inputs.value.body))
+watch(inputs, () => { result.value = null; message.value = '' })
+
+async function testCall() {
+  const input = inputs.value
+  if (input.invalid || input.missing || testing.value) return
+  testing.value = true
+  result.value = null
+  message.value = ''
   try {
-    const body = props.operation.body ? { codes: codes.value.split(/[\s,]+/).filter(Boolean) } : undefined
-    result.value = await request(operationPath(props.operation.path, pathParams, query), { method: props.operation.method, token: props.bearer, body })
+    const response = await request(input.path, { method: props.operation.method, token: props.bearer, body: input.body })
+    if (inputs.value === input) result.value = response
   } catch (error) {
     if ([401, 403].includes(error.status)) emit('access-failure', error)
-    else message.value = error.retryAfter ? `${error.message} 請在 ${error.retryAfter} 秒後再試。` : error.message
-  } finally { testing.value = false }
+    else if (inputs.value === input) message.value = error.retryAfter ? `${error.message} 請在 ${error.retryAfter} 秒後再試。` : error.message
+  } finally {
+    testing.value = false
+    if (props.operation.charged) emit('usage-change')
+  }
 }
 
 </script>
 
 <template>
-  <section :id="operation.id" class="surface article">
-    <div class="endpoint"><span class="method">{{ operation.method }}</span><code>{{ operation.path }}</code></div>
-    <h2>{{ operation.name }}</h2><p>{{ operation.description }}</p>
+  <section :id="operation.id">
+    <div class="endpoint"><span class="method" :class="{ post: operation.method === 'POST' }">{{ operation.method }}</span><code>{{ operation.path }}</code></div>
+    <h2>{{ operation.name }}</h2>
 
-    <div v-if="operation.parameters.length || operation.body" class="table-scroll">
-      <table class="data-table parameter-table">
-        <thead><tr><th>參數</th><th>位置</th><th>必填</th><th>說明</th></tr></thead>
-        <tbody>
-          <tr v-for="parameter in operation.parameters" :key="inputId(parameter)"><td><code>{{ parameter.name }}</code></td><td>{{ parameter.in }}</td><td>{{ parameter.required ? '是' : '否' }}</td><td>{{ parameter.description }}</td></tr>
-          <tr v-if="operation.body"><td><code>codes</code></td><td>JSON body</td><td>是</td><td>牌組碼字串陣列，1–{{ operation.batchLimit }} 組。</td></tr>
-        </tbody>
-      </table>
-    </div>
-    <div class="code-block"><div><span><CodeXml :size="16" /> cURL</span><button class="icon-button" type="button" aria-label="複製 cURL 範例" @click="copyExample"><Check v-if="copied" :size="16" /><Clipboard v-else :size="16" /></button></div><pre>{{ operation.curl }}</pre></div>
-    <details class="operation-details">
-      <summary>回應範例</summary>
-      <div class="code-block response-code"><div><span>{{ typeof sample === 'string' ? 'TXT' : 'JSON' }}</span><span>200 OK</span></div><pre tabindex="0" aria-label="回應範例內容">{{ printable(sample) }}</pre></div>
-    </details>
-    <details class="operation-details">
-      <summary>狀態碼</summary>
-      <div class="table-scroll"><table class="data-table"><thead><tr><th>HTTP</th><th>代碼</th><th>說明</th></tr></thead><tbody><tr v-for="entry in operation.responses" :key="entry.code"><td>{{ entry.code }}</td><td><code>{{ entry.label }}</code></td><td>{{ entry.description }}</td></tr></tbody></table></div>
-    </details>
+    <p v-if="operation.body">先輸入 1–{{ operation.batchLimit }} 組代碼。結果按輸入順序排列，重複的代碼也會重複扣除配額。HTTP 200 代表批次已處理，仍須逐筆檢查 <code>status</code>。成功項目讀取 <code>deck</code> 或 <code>txt</code>，失敗項目讀取 <code>error.code</code>。</p>
+    <p v-else-if="operation.charged">從主站公開牌組網址取出 <code>/ws/deck/</code> 後的代碼。私人、下架、刪除或不存在的牌組都回傳 404。</p>
+    <p v-else>{{ operation.description }}檢查 <code>limits.perMinute</code> 和 <code>limits.perDay</code>，用 <code>remaining</code> 決定還能查幾次，用 <code>resetsAt</code> 顯示下一次重置時間。</p>
+    <p v-if="operation.charged" class="guide-note">只需要卡號和張數，選 <code>card</code>。需要牌組描述、作者和卡片效果，選 <code>json</code>。要主站的卡片 TXT，選 <code>txt</code>。</p>
     <form class="try-form" @submit.prevent="testCall">
-      <fieldset class="try-fields">
+      <fieldset class="try-fields" :disabled="testing">
         <legend>測試呼叫 <small>{{ operation.charged ? '計入此 token 的牌組查詢配額' : '免扣牌組查詢配額' }}</small></legend>
         <label v-if="operation.body" class="stack">牌組碼<textarea v-model="codes" rows="2" :placeholder="operation.body.codes[0]" required /><small>每行一組，也可用逗號分隔。</small></label>
         <div v-if="testParameters.length" class="try-grid">
@@ -108,7 +110,8 @@ async function testCall() {
           </label>
         </div>
         <small v-if="formatParam?.schema.enum.includes('txt')" class="try-hint"><code>group</code>、<code>en</code>、<code>rare</code> 僅於 <code>format=txt</code> 時生效。</small>
-        <button class="button primary" :disabled="testing"><Play :size="15" /> {{ testing ? '呼叫中…' : '送出要求' }}</button>
+        <p v-if="inputs.invalid" class="feedback error" role="alert">請只填代碼，限 1–100 個英數字、底線或連字號。{{ operation.body ? '一次最多 ' + operation.batchLimit + ' 組。' : '' }}</p>
+        <button class="button primary" :disabled="testing || inputs.invalid || inputs.missing"><Play :size="15" /> {{ testing ? '呼叫中…' : '送出要求' }}</button>
       </fieldset>
     </form>
     <p v-if="message" class="feedback error" role="alert">{{ message }}</p>
@@ -116,5 +119,50 @@ async function testCall() {
       <div><span>實際回應</span><span>200 OK</span></div>
       <pre tabindex="0" aria-label="實際回應內容">{{ displayResult }}</pre>
     </div>
+    <h3>在後端呼叫</h3>
+    <p>先<a class="text-link" href="#auth">設定環境變數</a>。<template v-if="operation.charged">請在上方填入有效的牌組碼，範例會同步更新。</template>複製程式碼不會送出要求。</p>
+    <p v-if="inputs.invalid">請先修正牌組碼，再複製範例。</p>
+    <GuideCode v-else :examples="examples" />
+    <h3 v-if="operation.charged">參數與回應</h3>
+    <p v-if="operation.charged">預設格式為 <code>json</code>。<code>card</code> 依完整卡號合併張數。{{ operation.body ? '批次一律回傳 JSON 陣列，即使選用 txt 也請解析各筆的 txt 欄位。' : '單筆 txt 回傳純文字，其他格式請解析 JSON。' }}</p>
+    <div v-if="operation.parameters.length || operation.body" class="table-scroll">
+      <table class="data-table card-table parameter-table">
+        <thead><tr><th>參數</th><th>位置</th><th>必填</th><th>說明</th></tr></thead>
+        <tbody>
+          <tr v-for="parameter in operation.parameters" :key="inputId(parameter)">
+            <td class="list-identity"><code>{{ parameter.name }}</code></td>
+            <td data-label="位置">{{ parameter.in }}</td>
+            <td data-label="必填">{{ parameter.required ? '是' : '否' }}</td>
+            <td class="card-wide">{{ parameter.description }}</td>
+          </tr>
+          <tr v-if="operation.body">
+            <td class="list-identity"><code>codes</code></td>
+            <td data-label="位置">JSON body</td>
+            <td data-label="必填">是</td>
+            <td class="card-wide">牌組碼字串陣列，1–{{ operation.batchLimit }} 組。</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <details class="operation-details">
+      <summary>回應範例</summary>
+      <div class="code-block response-code"><div><span>{{ typeof sample === 'string' ? 'TXT' : 'JSON' }}</span><span>200 OK</span></div><pre tabindex="0" aria-label="回應範例內容">{{ printable(sample) }}</pre></div>
+    </details>
+    <details class="operation-details">
+      <summary>狀態碼</summary>
+      <div class="table-scroll">
+        <table class="data-table card-table">
+          <thead><tr><th>HTTP</th><th>代碼</th><th>說明</th></tr></thead>
+          <tbody>
+            <tr v-for="entry in operation.responses" :key="entry.code">
+              <td data-label="HTTP">{{ entry.code }}</td>
+              <td data-label="代碼"><code>{{ entry.label }}</code></td>
+              <td class="card-wide">{{ entry.description }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </details>
+    <p v-if="operation.charged">查詢失敗時請看<a class="text-link" href="#errors">錯誤排查</a>。若要讀取登入者的私人牌組摘要，請改用<a class="text-link" href="#my-decks">我的牌組列表</a>。</p>
   </section>
 </template>

@@ -1,5 +1,4 @@
 <script setup>
-import { ArrowRight } from '@lucide/vue'
 import { apiReleases } from '../shared/api-changelog.mjs'
 </script>
 
@@ -8,11 +7,7 @@ import { apiReleases } from '../shared/api-changelog.mjs'
     <header class="changelog-heading">
       <div>
         <h1>版本紀錄</h1>
-        <p>查看 BottleNeko API 的更新，以及串接需要調整的地方。</p>
-      </div>
-      <div class="heading-actions">
-        <a class="button secondary" href="/docs">API 文件 <ArrowRight :size="16" /></a>
-        <a class="button secondary" href="/feedback">寫回饋</a>
+        <p>API 更新與串接調整，依發布日期排列。</p>
       </div>
     </header>
     <ol class="release-list" aria-label="API 版本，由新到舊">

@@ -8,6 +8,9 @@
   },
   "scripts": {
     "dev": "node scripts/dev.mjs",
+    "capture:share": "npm run build && node scripts/capture-share.mjs && npm run build",
+    "sdk:local": "node tools/sdk-local/run.mjs",
+    "sdk:build-login": "node tools/sdk-local/site.mjs",
     "changelog:check": "node scripts/check-api-changelog.mjs",
     "prebuild": "npm run changelog:check",
     "build": "vite build",

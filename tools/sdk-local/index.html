@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>BottleNeko · JavaScript SDK 本機測試</title>
+  <link rel="icon" href="/icon.png">
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/sdk.js"></script>
+  <script defer src="/config.js"></script>
+  <script defer src="/client.js"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <img src="/icon.png" alt="" width="56" height="56">
+      <strong>BottleNeko</strong>
+      <span>本機測試</span>
+    </header>
+    <h1>JavaScript SDK</h1>
+    <p>使用你的貓罐子帳號登入。授權後，這裡會顯示完整的 access token，僅限本機測試，請勿分享。</p>
+    <noscript>請啟用 JavaScript 後重新整理。</noscript>
+    <button class="primary" id="login" disabled>使用貓罐子登入</button>
+    <p id="status" role="status"></p>
+
+    <section id="session" hidden>
+      <div class="row">
+        <h2>Access token</h2>
+        <button id="clear">清除資料</button>
+      </div>
+      <code id="token" translate="no"></code>
+      <div class="row">
+        <div><button id="toggle" aria-controls="token">隱藏</button> <button id="copy">複製</button></div>
+        <span>剩餘 <b id="seconds"></b> 秒</span>
+      </div>
+      <p>授權範圍 <code id="scope"></code> · 唯讀</p>
+
+      <h2>我的 WS 牌組</h2>
+      <p>列表來自你同意授權時的牌組快照，包含公開與私人牌組。</p>
+      <button class="primary" id="load">取得我的牌組</button>
+      <p id="summary" role="status"></p>
+      <ul id="decks"></ul>
+    </section>
+  </main>
+</body>
+</html>

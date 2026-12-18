@@ -164,3 +164,23 @@ vite.config.ts.timestamp-*
 # Local design and publication review materials
 /design/
 /docs/legal/release-review.md
+/docs/legal/account-access-draft.md
+
+# Local credentials, production overrides and database snapshots
+*.env
+*.pem
+*.key
+*.p12
+*.pfx
+*.jwk
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.har
+*service-account*.json
+*firebase-adminsdk*.json
+/compose.origin.yml
+/postgres-ca.crt

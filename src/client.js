@@ -29,7 +29,6 @@ export const dateTime = (value) => value == null ? '—' : new Intl.DateTimeForm
 export const number = (value) => new Intl.NumberFormat('zh-TW').format(value ?? 0)
 export const normalizedSearch = (value) => value.normalize('NFKC').trim().toLowerCase()
 export const statusLabels = { active: '使用中', paused: '已暫停', revoked: '已撤銷', expired: '已到期' }
-export const tokenSupport = 'mailto:bottleneko2021@gmail.com?subject=' + encodeURIComponent('BottleNeko API token 補發')
 
 export async function copyText(value) {
   if (!navigator.clipboard?.writeText) throw new Error('請選取內容並使用瀏覽器的複製功能。')

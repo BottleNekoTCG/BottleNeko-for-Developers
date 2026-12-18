@@ -5,6 +5,7 @@ import { mkdirSync } from 'node:fs'
 import { hash, secret, tokenVault } from './security.mjs'
 import { deckFormats, deckScopes } from './catalog.mjs'
 import { applicationMailbox, applicationName, applicationWebsite } from '../shared/application-identity.mjs'
+import { openAccountGrants } from './account-grants.mjs'
 
 const MINUTE = 60_000
 const DAY = 86_400_000
@@ -140,6 +141,18 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
     if (!db.pragma('table_info(tokens)').some(({ name }) => name === 'commercial')) {
       db.exec('ALTER TABLE tokens ADD COLUMN commercial INTEGER NOT NULL DEFAULT 0')
     }
+    if (!db.pragma('table_info(tokens)').some(({ name }) => name === 'oauth_redirect_uri')) {
+      db.exec('ALTER TABLE tokens ADD COLUMN oauth_redirect_uri TEXT; ALTER TABLE tokens ADD COLUMN oauth_client_id TEXT')
+    }
+    if (!db.pragma('table_info(tokens)').some(({ name }) => name === 'oauth_popup_origin')) {
+      db.exec('ALTER TABLE tokens ADD COLUMN oauth_popup_origin TEXT; ALTER TABLE tokens ADD COLUMN oauth_popup_client_id TEXT')
+    }
+    if (!db.pragma('table_info(tokens)').some(({ name }) => name === 'oauth_popup_locked')) {
+      db.exec('ALTER TABLE tokens ADD COLUMN oauth_popup_locked INTEGER NOT NULL DEFAULT 0')
+    }
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS tokens_active_popup_client ON tokens (oauth_popup_client_id) WHERE revoked_at IS NULL')
+    db.exec('CREATE INDEX IF NOT EXISTS tokens_popup_origin ON tokens (oauth_popup_origin) WHERE revoked_at IS NULL')
+    db.exec('CREATE UNIQUE INDEX IF NOT EXISTS tokens_active_oauth_client ON tokens (oauth_client_id) WHERE revoked_at IS NULL')
     db.exec(`INSERT OR IGNORE INTO application_tokens (token_id, application_id)
       SELECT issued_token_id, id FROM partner_applications WHERE issued_token_id IS NOT NULL`)
     if (!db.pragma('table_info(application_token_recovery)').some(({ name }) => name === 'claim_hash')) {
@@ -153,7 +166,12 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
   const statements = {
     getToken: db.prepare(tokenLookup),
     findHash: db.prepare('SELECT * FROM tokens WHERE token_hash = ?'),
-    list: db.prepare(`SELECT t.*, MAX(u.at) AS last_used, COALESCE(c.count, 0) AS used_today FROM tokens t
+    findPopupClient: db.prepare('SELECT * FROM tokens WHERE oauth_popup_client_id = ? AND revoked_at IS NULL'),
+    findOAuthClient: db.prepare('SELECT * FROM tokens WHERE oauth_client_id = ? AND revoked_at IS NULL'),
+    list: db.prepare(`SELECT t.*, MAX(u.at) AS last_used, COALESCE(c.count, 0) AS used_today,
+      json_extract(a.submission, '$.service') AS application_name FROM tokens t
+      LEFT JOIN application_tokens link ON link.token_id = t.id
+      LEFT JOIN partner_applications a ON a.id = link.application_id
       LEFT JOIN usage u ON u.token_id = t.id AND u.at >= @today
       LEFT JOIN counters c ON c.token_id = t.id AND c.window_ms = @day AND c.start_at = @today
       GROUP BY t.id ORDER BY t.created_at DESC, t.id`),
@@ -162,13 +180,19 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
     count: db.prepare(`INSERT INTO counters VALUES (?, ?, ?, ?)
       ON CONFLICT (token_id, window_ms, start_at) DO UPDATE SET count = count + excluded.count`),
     addToken: db.prepare(`INSERT INTO tokens
-      (id, token_hash, prefix, label, partner, contact, purpose, scopes, minute_limit, day_limit, created_at, expires_at, commercial)
-      VALUES (@id, @token_hash, @prefix, @label, @partner, @contact, @purpose, @scopes, @minute_limit, @day_limit, @created_at, @expires_at, @commercial)`),
+      (id, token_hash, prefix, label, partner, contact, purpose, scopes, minute_limit, day_limit, created_at, expires_at, commercial, oauth_redirect_uri, oauth_client_id, oauth_popup_origin, oauth_popup_client_id, oauth_popup_locked)
+      VALUES (@id, @token_hash, @prefix, @label, @partner, @contact, @purpose, @scopes, @minute_limit, @day_limit, @created_at, @expires_at, @commercial, @oauth_redirect_uri, @oauth_client_id, @oauth_popup_origin, @oauth_popup_client_id, @oauth_popup_locked)`),
     addTokenSecret: db.prepare('INSERT INTO token_secrets (token_id, envelope) VALUES (?, ?)'),
     hasTokenSecret: db.prepare('SELECT 1 FROM token_secrets WHERE token_id = ?'),
     getTokenSecret: db.prepare('SELECT envelope FROM token_secrets WHERE token_id = ?'),
-    editToken: db.prepare(`UPDATE tokens SET label=@label, partner=@partner, contact=@contact, purpose=@purpose,
-      minute_limit=@minute_limit, day_limit=@day_limit, expires_at=@expires_at WHERE id=@id`),
+    // Never rename application-issued tokens, including legacy tokens with a different label.
+    editToken: db.prepare(`UPDATE tokens SET
+      label=CASE WHEN EXISTS (SELECT 1 FROM application_tokens WHERE token_id=@id) THEN label ELSE @label END,
+      partner=@partner, contact=@contact, purpose=@purpose,
+      minute_limit=@minute_limit, day_limit=@day_limit, expires_at=@expires_at, oauth_redirect_uri=@oauth_redirect_uri,
+      oauth_client_id=@oauth_client_id, oauth_popup_origin=@oauth_popup_origin, oauth_popup_client_id=@oauth_popup_client_id,
+      oauth_popup_locked=@oauth_popup_locked WHERE id=@id`),
+    registerSdk: db.prepare('UPDATE tokens SET oauth_popup_origin = ?, oauth_popup_client_id = ? WHERE id = ?'),
     pause: db.prepare('UPDATE tokens SET paused_at = ? WHERE id = ?'),
     revoke: db.prepare('UPDATE tokens SET revoked_at = ? WHERE id = ?'),
     audit: db.prepare('INSERT INTO audit (token_id, event, at) VALUES (?, ?, ?)'),
@@ -300,7 +324,8 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
     leaseRecoveryMail: db.prepare(`UPDATE application_token_recovery SET lease = ?, available_at = ?, attempts = attempts + 1 WHERE id = ?`),
     finishRecoveryMail: db.prepare(`UPDATE application_token_recovery SET lease = NULL, sent_at = ?, available_at = ?
       WHERE id = ? AND lease = ?`),
-    claimRecovery: db.prepare(`SELECT r.application_id, r.token_id, r.sent_at FROM application_token_recovery r
+    claimRecovery: db.prepare(`SELECT r.application_id, r.token_id, r.sent_at,
+      json_extract(a.submission, '$.service') AS service FROM application_token_recovery r
       JOIN partner_applications a ON a.id = r.application_id AND a.issued_token_id = r.token_id
       WHERE r.claim_hash = ? AND r.expires_at > ? AND a.status = 'approved'`),
     finishRecoveryClaim: db.prepare(`UPDATE application_delivery SET claim_hash = NULL, claim_envelope = NULL,
@@ -334,7 +359,8 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
       sending_at = ?, sent_at = NULL, failed_at = NULL WHERE application_id = ?`),
     finishDelivery: db.prepare(`UPDATE application_delivery SET sending_at = NULL, sent_at = ?, failed_at = ?
       WHERE application_id = ? AND sending_at = ?`),
-    claimDelivery: db.prepare(`SELECT d.application_id, a.issued_token_id FROM application_delivery d
+    claimDelivery: db.prepare(`SELECT d.application_id, a.issued_token_id,
+      json_extract(a.submission, '$.service') AS service FROM application_delivery d
       JOIN partner_applications a ON a.id = d.application_id
       WHERE d.claim_hash = ? AND d.claimed_at IS NULL AND d.expires_at > ? AND a.status = 'approved'`),
     finishClaim: db.prepare(`UPDATE application_delivery SET claimed_at = ?, claim_hash = NULL, claim_envelope = NULL
@@ -350,6 +376,13 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
     if (row.paused_at !== null) return 'paused'
     return 'active'
   }
+
+  const accounts = openAccountGrants(db, {
+    clock, mode, activeToken: (row, now) => status(row, now) === 'active',
+    tokenByHash: (id) => statements.findHash.get(id), tokenById: (id) => statements.getToken.get(id),
+    tokenByPopupId: (id) => statements.findPopupClient.get(id),
+    tokenByClientId: (id) => statements.findOAuthClient.get(id),
+  })
 
   function present(row) {
     const { token_hash: _tokenHash, scopes: _storedScopes, ...result } = row
@@ -393,6 +426,11 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
     const row = {
       ...values,
       commercial: Number(Boolean(values.commercial)),
+      oauth_popup_origin: values.oauth_popup_origin ?? null,
+      oauth_popup_locked: values.oauth_popup_locked ?? 0,
+      oauth_popup_client_id: values.oauth_popup_client_id ?? (values.oauth_popup_origin ? randomUUID() : null),
+      oauth_redirect_uri: values.oauth_redirect_uri ?? null,
+      oauth_client_id: values.oauth_client_id ?? (values.oauth_redirect_uri ? randomUUID() : null),
       id: randomUUID(),
       token_hash: hash(plaintext),
       prefix: plaintext.slice(0, 16),
@@ -433,7 +471,8 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
     const { service, website, partner, commercial, commercial_details } = submission
     if (commercial && (!pending.version || !commercial_details)) return { requiresAcceptance: true }
     if (commercial && !values.purpose) return { requiresPurpose: true }
-    const result = createToken({ ...values, commercial })
+    // Recovery matches the verified submission, even if an older admin tab sends a different label.
+    const result = createToken({ ...values, commercial, label: service })
     statements.approveApplication.run(result.token.id, now, id)
     statements.linkToken.run(result.token.id, id)
     statements.audit.run(result.token.id, 'application_approved', now)
@@ -544,8 +583,9 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
     const expiresAt = sameLink ? row.expires_at : Math.min(now + 3 * DAY, token.expires_at ?? Infinity)
     if (expiresAt <= now) return { status: 'unavailable' }
     statements.startDelivery.run(hash(code), vault.seal('claim:' + id, code), expiresAt, now, id)
+    const { contact_email, service } = JSON.parse(row.submission)
     return {
-      status: 'ready', code, expiresAt, attempt: now, to: JSON.parse(row.submission).contact_email,
+      status: 'ready', code, expiresAt, attempt: now, to: contact_email, service,
       reissued: Boolean(row.reissued),
       commercialApproval: row.commercial_approval ? JSON.parse(row.commercial_approval) : null,
     }
@@ -562,7 +602,7 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
       statements.finishRecoveryClaim.run(recovery.sent_at, now, recovery.application_id)
       statements.audit.run(token.id, 'application_token_self_reissued', now)
       statements.audit.run(token.id, 'application_token_claimed', now)
-      return plaintext
+      return { token: plaintext, applicationName: recovery.service }
     }
     const row = statements.claimDelivery.get(claimHash, now)
     if (!row) return null
@@ -573,7 +613,7 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
     const value = vault.open(token.id, saved.envelope)
     statements.finishClaim.run(now, row.application_id)
     statements.audit.run(token.id, 'application_token_claimed', now)
-    return value
+    return { token: value, applicationName: row.service }
   })
 
   function listApplications() {
@@ -618,18 +658,43 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
     return { ...job, lease, code: vault.open('recovery:' + row.id, claim_envelope), expiresAt: expires_at }
   })
 
+  // Serialize first registration with owner edits, token rotation and other tabs.
+  const registerSdk = db.transaction((id, origin) => {
+    const row = statements.getToken.get(id)
+    const now = clock()
+    if (!row || status(row, now) !== 'active') return { status: 401 }
+    if (row.oauth_popup_locked) return { status: 403 }
+    if (row.oauth_popup_origin) {
+      if (row.oauth_popup_origin !== origin) return { status: 409 }
+      return { status: 200, clientId: row.oauth_popup_client_id }
+    }
+    const clientId = randomUUID()
+    statements.registerSdk.run(origin, clientId, id)
+    statements.audit.run(id, 'sdk_registered', now)
+    return { status: 200, clientId }
+  })
+
   const edit = db.transaction((id, values) => {
     const row = statements.getToken.get(id)
     if (!row || row.revoked_at !== null) return null
     if (values.commercial && !row.commercial) return { requiresApplication: true }
-    statements.editToken.run({ ...values, id, purpose: row.commercial ? row.purpose : values.purpose })
+    const redirect = values.oauth_redirect_uri === undefined ? row.oauth_redirect_uri : values.oauth_redirect_uri
+    const popup = values.oauth_popup_origin === undefined ? row.oauth_popup_origin : values.oauth_popup_origin
+    const clientId = row.oauth_client_id ?? (redirect ? randomUUID() : null)
+    statements.editToken.run({ ...values, id, purpose: row.commercial ? row.purpose : values.purpose,
+      // Clearing a registered site disables re-enrollment, including after rotation.
+      oauth_popup_locked: popup ? 0 : Number(Boolean(row.oauth_popup_origin || row.oauth_popup_locked)),
+      oauth_popup_origin: popup, oauth_popup_client_id: popup === row.oauth_popup_origin ? row.oauth_popup_client_id : (popup ? randomUUID() : null),
+      oauth_redirect_uri: redirect, oauth_client_id: clientId })
+    if (redirect !== row.oauth_redirect_uri || popup !== row.oauth_popup_origin) accounts.revokeApp(id)
     statements.audit.run(id, 'updated', clock())
     return present(statements.getToken.get(id))
   })
 
   function rotateToken(row, now) {
-    const replacement = createToken(row)
     statements.revoke.run(now, row.id)
+    const replacement = createToken(row)
+    accounts.revokeApp(row.id)
     statements.endTokenRecovery.run(row.id)
     statements.audit.run(row.id, 'rotated', now)
     statements.audit.run(replacement.token.id, 'rotation_replacement', now)
@@ -674,12 +739,14 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
       statements.endTokenRecovery.run(id)
     }
     else statements.pause.run(action === 'pause' ? now : null, id)
+    if (action !== 'resume') accounts.revokeApp(id)
     statements.audit.run(id, action === 'revoke' ? 'revoked' : action === 'pause' ? 'paused' : 'resumed', now)
     return { token: present(statements.getToken.get(id)) }
   })
 
-  const authorize = db.transaction(({ tokenHash, requestId, method, route, charged, includeUsage }) => {
-    const row = statements.findHash.get(tokenHash)
+  const authorize = db.transaction(({ tokenHash, accountHash, origin, requestId, method, route, charged, includeUsage }) => {
+    const grant = accountHash && accounts.decks(accountHash, origin)
+    const row = accountHash ? grant?.app : statements.findHash.get(tokenHash)
     if (!row) return { status: 401 }
     const now = clock()
     const startMinute = windowStart(MINUTE, now)
@@ -700,8 +767,11 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
     }
     if (includeUsage && decision.status === 200) decision.usage = quotaSnapshot(row, now)
     statements.openEvent.run(requestId, row.id, now, method, route, decision.status === 200 ? charged : 0)
-    return { ...decision, tracked: true, tokenId: row.id,
-      label: row.label, minuteLimit: row.minute_limit, dayLimit: row.day_limit, expiresAt: row.expires_at }
+    return { ...decision, uid: grant?.uid, tracked: true, tokenId: row.id,
+      label: row.label, minuteLimit: row.minute_limit, dayLimit: row.day_limit, expiresAt: row.expires_at,
+      popupRegistration: row.oauth_popup_locked ? 'locked' : row.oauth_popup_origin ? 'active' : 'available',
+      ...(row.oauth_popup_origin ? { oauthPopupClientId: row.oauth_popup_client_id, oauthPopupOrigin: row.oauth_popup_origin } : {}),
+      ...(row.oauth_redirect_uri ? { oauthClientId: row.oauth_client_id, oauthRedirectUri: row.oauth_redirect_uri } : {}) }
   })
 
   const reserveLogin = db.transaction((identity, limit = 8, window = 15 * MINUTE) => {
@@ -715,6 +785,7 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
 
   const prune = db.transaction(() => {
     const now = clock()
+    accounts.prune(now)
     db.prepare('DELETE FROM usage WHERE at < ?').run(now - retentionDays * DAY)
     db.prepare('DELETE FROM counters WHERE start_at < ?').run(windowStart(DAY, now) - DAY)
     db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now)
@@ -775,6 +846,8 @@ export function openStore(filename, { mode, retentionDays, tokenEncryptionKey, c
 
   return {
     close: () => db.close(),
+    accounts,
+    registerSdk: (id, origin) => registerSdk.immediate(id, origin),
     create: (values) => create.immediate(values),
     revealToken: (id) => revealToken.immediate(id),
     createInvitation,

@@ -2,8 +2,8 @@
 import { ref } from 'vue'
 import { ArrowRight, Check, KeyRound } from '@lucide/vue'
 import EmailVerification from './EmailVerification.vue'
-import { request, tokenSupport } from './client.js'
-import { recoveryTitle } from '../shared/token-recovery.mjs'
+import { request } from './client.js'
+import { receiptSubject, recoveryTitle } from '../shared/token-recovery.mjs'
 
 const email = ref('')
 const service = ref('')
@@ -34,19 +34,21 @@ async function submit() {
       <span class="feature-icon large mint"><Check :size="25" /></span>
       <h1>請查看原聯絡信箱</h1>
       <p>若資料符合仍有效的授權，平台會寄出一次性領取連結。若你已提交過補發，請使用最新的領取信，也可以查看垃圾郵件。</p>
+      <p>若沒有收到，請核對原聯絡信箱和「{{ receiptSubject }}」信中的應用名稱。</p>
       <a class="completion-link text-link" href="/">返回首頁 <ArrowRight :size="16" /></a>
     </div>
     <div v-else class="partner-layout">
       <aside class="partner-intro">
         <span class="feature-icon large"><KeyRound :size="25" /></span>
         <h1>{{ recoveryTitle }}</h1>
-        <p>驗證原聯絡信箱並填寫原申請的應用名稱，平台會寄出一次性領取連結。成功領取新 token 時，舊 token 會立即失效。</p>
-        <p>若已無法使用原聯絡信箱，請<a class="text-link" :href="tokenSupport">聯絡管理員</a>。</p>
+        <p>驗證原聯絡信箱並填寫應用名稱後，你會收到一次性領取連結。領取新 token 時，舊 token 才會失效。</p>
+        <p>原信箱無法使用、找不到申請信，或 token 由管理員直接發放？請透過 Facebook <a class="text-link" href="https://www.facebook.com/BottleNeko" target="_blank" rel="noopener noreferrer">聯絡管理員</a>。</p>
       </aside>
       <div class="surface partner-form">
         <EmailVerification v-model:email="email" v-model:proof="proof" v-model:sending="sending" form-id="token-recovery" purpose="recovery" :busy="busy" email-label="原聯絡信箱" />
         <form id="token-recovery" @submit.prevent="submit">
-          <label class="stack">原申請的應用名稱<input v-model.trim="service" maxlength="80" required :readonly="busy" /></label>
+          <label class="stack">原申請的應用名稱<input v-model.trim="service" aria-describedby="recovery-name-help" maxlength="80" required :readonly="busy" /></label>
+          <p id="recovery-name-help" class="name-help"><strong>忘記應用名稱？</strong>搜尋「{{ receiptSubject }}」，以信中的應用名稱為準。請勿貼上 token。</p>
           <p v-if="message" class="feedback error" role="alert">{{ message }}</p>
           <footer><button class="button primary" :disabled="busy || sending || !proof || !service">{{ busy ? '送出中…' : '送出補發請求' }} <ArrowRight :size="16" /></button></footer>
         </form>
