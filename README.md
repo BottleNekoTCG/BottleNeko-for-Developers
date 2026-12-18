@@ -8,6 +8,12 @@ The BottleNeko developer portal provides a read-only public WS deck API, authent
 
 [正式網站](https://developers.bottleneko.app/) · [申請 API](https://developers.bottleneko.app/apply) · [API 文件](https://developers.bottleneko.app/docs) · [版本紀錄](https://developers.bottleneko.app/changelog) · [開發者回饋](https://developers.bottleneko.app/feedback)
 
+## 試用貓罐子登入
+
+[GitHub 範例與設定步驟](examples/bottleneko-login/) · [下載單檔 HTML](https://raw.githubusercontent.com/BottleNekoTCG/BottleNeko-for-Developers/main/examples/bottleneko-login/index.html) · [網站 SDK 教學](https://developers.bottleneko.app/docs#bottleneko-sdk)
+
+將原始 HTML 另存為 `index.html`，開啟後按「載入示範牌組」即可離線試用。要實際讀取自己的公開和私人 WS 牌組，請從[開發者管理](https://developers.bottleneko.app/developer)取得公開的 SDK clientId，替換 `YOUR_SDK_CLIENT_ID`，再將檔案放到已登記的 HTTPS 網站。網頁內不需要任何密鑰。
+
 ## 開發者使用流程
 
 1. 在申請頁填寫應用、使用情境、預估查詢量及聯絡信箱。商用須說明資料如何展示、保存或提供第三方，並由貓罐子逐案書面核准。
@@ -18,16 +24,16 @@ The BottleNeko developer portal provides a read-only public WS deck API, authent
 
 商用與非商用核准後皆可使用目前的全部牌組格式，商用仍依書面核准用途與條件使用。完整規範請參考 [服務條款](https://developers.bottleneko.app/legal/terms)、[API 使用規範](https://developers.bottleneko.app/legal/api-usage)及[隱私權政策](https://developers.bottleneko.app/legal/privacy)。
 
-## API 快速參考
+## 正式網站 API 快速參考
 
 以 HTTPS 及 `Authorization: Bearer <TOKEN>` 呼叫。以下是公開的介面摘要，最新規格、完整回應範例與測試操作可用 token 在文件頁取得。
 
 | 方法及路徑 | 功能 |
 | --- | --- |
-| `GET /v2/ws/decks/{code}` | 查詢一副 WS 公開牌組。預設 `json`，亦支援 `txt`、`card`。 |
-| `POST /v2/ws/decks/batch` | 查詢 1–10 副，傳入 `{"codes":["CODE1","CODE2"]}`。允許同樣三種格式，結果保留輸入順序和重複項。 |
-| `GET /v1/token/usage` | 查自己的到期時間、配額、已用、剩餘及重置時間。免扣牌組查詢配額。 |
-| `GET /v1/docs`、`GET /v1/docs/openapi.json`、`GET /v1/docs/guide.md` | 查詢目前文件、下載 OpenAPI 或 Markdown 串接指南。 |
+| `GET /api/ws/decks/{code}` | 查詢一副 WS 公開牌組。預設 `json`，亦支援 `txt`、`card`。 |
+| `POST /api/ws/decks/batch` | 查詢 1–10 副，傳入 `{"codes":["CODE1","CODE2"]}`。允許同樣三種格式，結果保留輸入順序和重複項。 |
+| `GET /api/token/usage` | 查自己的到期時間、配額、已用、剩餘及重置時間。免扣牌組查詢配額。 |
+| `GET /api/docs`、`GET /api/docs/openapi.json`、`GET /api/docs/guide.md` | 查詢目前文件、下載 OpenAPI 或 Markdown 串接指南。 |
 
 | 格式 | 回應 |
 | --- | --- |
@@ -38,10 +44,10 @@ The BottleNeko developer portal provides a read-only public WS deck API, authent
 ```sh
 curl --fail-with-body \
   -H "Authorization: Bearer ${BOTTLENEKO_TOKEN}" \
-  'https://developers.bottleneko.app/v2/ws/decks/DECK_CODE?format=card'
+  'https://developers.bottleneko.app/api/ws/decks/DECK_CODE?format=card'
 ```
 
-API 只提供已上架且明確公開的 WS 牌組，其他可見性狀態或查無牌組均回傳 `404`。批次各項獨立回報，成功資料在 `deck` 或 `txt`，失敗含 `error` 和對應狀態碼。批次依輸入副數扣配額，已放行後的查無與上游錯誤也會計入。超限會回傳 `429` 和 `Retry-After`。日配額於 UTC 00:00（台灣 08:00）重置。
+單筆及批次查詢只提供已上架且明確公開的 WS 牌組，其他可見性狀態或查無牌組均回傳 `404`。批次各項獨立回報，成功資料在 `deck` 或 `txt`，失敗含 `error` 和對應狀態碼。批次依輸入副數扣配額，已放行後的查無與上游錯誤也會計入。超限會回傳 `429` 和 `Retry-After`。日配額於 UTC 00:00（台灣 08:00）重置。
 
 ### MCP 與 AI 串接
 
@@ -85,7 +91,7 @@ CHROME_CHANNEL=chromium npm run test:browser
 2. 在 WS 資料庫建立專用的 `developer_platform_reader` 登入角色，並由有讀取牌組權限的遷移角色套用 [WS 資料庫函式](deploy/ws-public-deck.sql)。讓平台角色只能連線、使用 `developer_api` schema 和執行函式。正式的 JSON 與 TXT 詳情也會向 BottleNeko WS API 取得並再次驗證可見性。
 3. 產生獨立的 `TOKEN_ENCRYPTION_KEY`，例 `node -e "console.log(require('node:crypto').randomBytes(32).toString('base64url'))"`。部署或還原時沿用對應金鑰，並將密鑰和持久化 SQLite 備份分開保管。
 4. 在部署主機執行 `docker compose up -d --build`，並以受信任的 HTTPS 反向代理轉送至 `127.0.0.1:4174`。保留 `Host`、`Origin` 和 `Authorization`，並停用私密或動態路徑的快取。使用 Cloudflare 時，將 origin 限制為受信任的代理可存取，避免客戶端自行送入代理身分標頭。
-5. 進入管理台的「開發者申請 → Gmail 寄信設定」儲存 `bottleneko2021@gmail.com` 的 Google 應用程式密碼。Gmail 會寄信箱驗證、收件回覆、待審通知及 token 領取連結。新申請的待審通知收件人由 `APPLICATION_REVIEW_EMAIL` 設定。驗證碼有效 10 分鐘，初次核准的領取連結最長有效 72 小時，自助補發的領取連結最長有效一小時。
+5. 進入管理台的「開發者申請 → Gmail 寄信設定」儲存平台寄件帳號的 Google 應用程式密碼。Gmail 會寄信箱驗證、收件回覆、待審通知及 token 領取連結。新申請的待審通知收件人由 `APPLICATION_REVIEW_EMAIL` 設定。驗證碼有效 10 分鐘，初次核准的領取連結最長有效 72 小時，自助補發的領取連結最長有效一小時。
 6. 啟用匿名回饋的正式發佈時，將有 Issues 讀寫權限的 GitHub App 安裝在開發者平台儲存庫，並在環境設定 App ID、安裝 ID、slug 及 Base64 編碼私鑰。平台保存回饋後即用 Octokit 建立公開 Issue，暫時失敗會重試及去重。若使用原有 GitHub Actions 備援，停用 App 直連設定，部署 `FEEDBACK_SYNC_KEY` 到兩端後再重新啟用備援工作流程。
 
 管理台提供應用審核、配額及到期設定、token 換發、暫停、恢復和撤銷，以及用量和管理紀錄。開發者 token 使用摘要驗證，可查看的副本以 AES-256-GCM 加密。用量紀錄預設保留 30 天；申請資料依隱私政策處理，並綁定送出時的條款版本。平台管理工作階段由應用持有，登出即撤銷該次工作階段。

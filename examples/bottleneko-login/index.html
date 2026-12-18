@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>我的 WS 牌組 · BottleNeko 登入範例</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 1rem/1.65 system-ui, sans-serif; background: #f8f7fb; color: #231b32; }
+    main { max-width: 42rem; margin: 0 auto; padding: clamp(2rem, 9vw, 5rem) 1.2rem; overflow-wrap: anywhere; }
+    header { color: #6542ba; font-weight: 700; font-size: .9rem; }
+    h1 { margin: .35rem 0; font-size: clamp(1.8rem, 6vw, 2.4rem); }
+    p { margin: .5rem 0 1.25rem; color: #5d556e; }
+    button { font: inherit; font-weight: 600; background: #6141b8; border: 0; border-radius: .6rem; color: white; padding: .6rem 1rem; cursor: pointer; }
+    button:disabled { opacity: .65; cursor: wait; }
+    button:focus-visible { outline: 3px solid #9574e3; outline-offset: 3px; }
+    #clear { background: transparent; color: #51349a; }
+    #bn-status { margin: 1.5rem 0 .7rem; }
+    ul { margin: 0; padding: 0; list-style: none; }
+    li { display: flex; gap: .75rem; justify-content: space-between; align-items: center; padding: 1rem; margin-bottom: .6rem; background: white; border: 1px solid #e6e1f0; border-radius: .75rem; }
+    code { display: block; font-size: .85rem; color: #675e79; }
+    small { flex: none; color: #553397; background: #f1ebff; border-radius: 1rem; padding: .15rem .65rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>BottleNeko · 登入範例</header>
+    <h1>我的 WS 牌組</h1>
+    <p id="intro">示範模式使用虛構牌組，可離線操作，不會登入或查詢你的帳號。</p>
+    <button id="bn-login" disabled>載入示範牌組</button>
+    <button id="clear" hidden>清除列表</button>
+    <p id="bn-status" role="status"></p>
+    <ul id="bn-decks" aria-label="牌組列表"></ul>
+    <noscript>請啟用 JavaScript 後再試。</noscript>
+  </main>
+
+  <script type="module">
+    // 真實登入只需替換下方的公開 SDK clientId。請勿填入任何密鑰。
+    const clientId = 'YOUR_SDK_CLIENT_ID'
+    const demo = clientId.startsWith('YOUR_')
+    const login = document.querySelector('#bn-login')
+    const clear = document.querySelector('#clear')
+    const intro = document.querySelector('#intro')
+    const status = document.querySelector('#bn-status')
+    const list = document.querySelector('#bn-decks')
+    let generation = 0
+    let deadline = 0
+    let timer
+
+    function reset(message = '') {
+      generation++
+      clearTimeout(timer)
+      deadline = 0
+      list.replaceChildren()
+      clear.hidden = true
+      status.textContent = message
+      login.disabled = false
+    }
+
+    function expired() {
+      if (!deadline || Date.now() < deadline) return false
+      reset('授權已到期，請重新登入。')
+      return true
+    }
+
+    function show(decks) {
+      for (const deck of decks) {
+        const item = document.createElement('li')
+        const title = document.createElement('div')
+        const code = document.createElement('code')
+        const visibility = document.createElement('small')
+        title.textContent = deck.title || '未命名牌組'
+        code.textContent = deck.code || '無代碼'
+        visibility.textContent = deck.visibility === 'public' ? '公開' : '私人'
+        title.append(code)
+        item.append(title, visibility)
+        list.append(item)
+      }
+      status.textContent = decks.length ? '共 ' + decks.length + ' 副牌組' : '目前沒有牌組。'
+      clear.hidden = false
+      login.disabled = false
+    }
+
+    clear.addEventListener('click', () => reset())
+    if (demo) {
+      login.disabled = false
+      login.addEventListener('click', () => {
+        reset()
+        show([
+          { title: '星空練習賽', code: 'DEMO-A', visibility: 'public' },
+          { title: '週末測試用', code: 'DEMO-B', visibility: 'private' },
+        ])
+      })
+    } else if (location.protocol !== 'https:' || !/^[a-f0-9-]{36}$/i.test(clientId)) {
+      intro.textContent = '請填入公開的 SDK clientId，並從已登記的 HTTPS 網站開啟。'
+      login.hidden = true
+    } else {
+      intro.textContent = '同意授權後，這裡會顯示你公開及私人的牌組摘要。'
+      login.textContent = '使用貓罐子登入'
+      const sdk = document.createElement('script')
+      sdk.src = 'https://developers.bottleneko.app/sdk.js'
+      sdk.onload = () => { login.disabled = false }
+      sdk.onerror = () => { status.textContent = '無法載入 SDK，請檢查連線並重新整理。' }
+      document.head.append(sdk)
+      window.addEventListener('pagehide', () => reset())
+      document.addEventListener('visibilitychange', expired)
+      login.addEventListener('click', async () => {
+        reset('請在彈出視窗中登入並確認授權。')
+        const current = generation
+        login.disabled = true
+        try {
+          // 直接在點擊事件啟動登入。讓 SDK 保管短效憑證並自動翻頁。
+          const bn = new BottleNeko({ clientId })
+          const { expiresIn } = await bn.login()
+          if (current !== generation) return
+          deadline = Date.now() + expiresIn * 1000
+          timer = setTimeout(expired, expiresIn * 1000)
+          status.textContent = '正在讀取牌組…'
+          const decks = await bn.getMyDecks()
+          if (current === generation && !expired()) show(decks)
+        } catch (error) {
+          if (current !== generation) return
+          const messages = {
+            access_denied: '已取消授權。',
+            popup_closed: '已關閉登入視窗。',
+            popup_blocked: '請允許彈出視窗後再試。',
+            invalid_client: '請核對網站來源與 SDK clientId。',
+            invalid_token: '授權已失效，請重新登入。',
+            rate_limited: '已達用量上限，請稍後再試。'
+          }
+          reset(messages[error.code] || '無法取得牌組，請稍後再試。')
+        }
+      })
+    }
+  </script>
+</body>
+</html>
