@@ -1,5 +1,5 @@
 import { verifySocialPreviews } from './social-preview.mjs'
-import { checkTheme, reviewLayouts } from './responsive.mjs'
+import { checkNavigation, checkTheme, reviewLayouts } from './responsive.mjs'
 import { openTopic } from './docs-navigation.mjs'
 import assert from 'node:assert/strict'
 import { chromium, expect } from '@playwright/test'
@@ -58,6 +58,16 @@ function filterLayout(group) {
 
 function fitsViewport(page) {
   return page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+}
+
+async function checkLongList(owner) {
+  const desktop = owner.viewportSize()
+  for (const [width, height] of [[1280, 720], [900, 390], [375, 720]]) {
+    await owner.setViewportSize({ width, height })
+    assert.ok(await fitsViewport(owner))
+    await checkNavigation(owner)
+  }
+  await owner.setViewportSize(desktop)
 }
 
 async function expectBottomTabs(tabs) {
@@ -358,6 +368,7 @@ try {
   await expect(applicationSearch).toHaveValue('')
   await expect(applicationStatus).toHaveValue('')
   await expect(owner.getByRole('table').locator('tbody tr')).toHaveCount(20)
+  await checkLongList(owner)
   await owner.getByRole('button', { name: '下一頁', exact: true }).click()
   await expect(owner.getByText('第 2 / 2 頁')).toBeVisible()
   await expect(owner.getByRole('table').locator('tbody tr')).toHaveCount(1)
@@ -501,7 +512,7 @@ try {
   for (let index = 0; index < 19; index += 1) {
     const seeded = await owner.request.post(url + '/manage/tokens', {
       headers: { Origin: url },
-      data: { label: '分頁測試 ' + index, partner: 'Fixture', contact: '', purpose: '', minute_limit: 30, day_limit: 1000, expires_at: null },
+      data: { label: '分頁測試 ' + index + 'W'.repeat(65), partner: 'Fixture', contact: '', purpose: '', minute_limit: 30, day_limit: 1000, expires_at: null },
     })
     assert.equal(seeded.status(), 201)
   }
@@ -510,6 +521,7 @@ try {
   }
   await owner.reload()
   await expect(owner.getByRole('table').locator('tbody tr')).toHaveCount(20)
+  await checkLongList(owner)
   await owner.getByRole('button', { name: '下一頁', exact: true }).click()
   await expect(owner.getByText('第 2 / 2 頁')).toBeVisible()
   await expect(owner.getByRole('table').locator('tbody tr')).toHaveCount(1)
@@ -517,6 +529,7 @@ try {
   await expect(owner.getByRole('table').locator('tbody tr')).toHaveCount(20)
   await owner.getByRole('button', { name: '使用紀錄', exact: true }).click()
   await expect(owner.getByRole('table').locator('tbody tr')).toHaveCount(25)
+  await checkLongList(owner)
   await owner.getByRole('button', { name: '下一頁', exact: true }).click()
   await expect(owner.getByText('第 2 頁')).toBeVisible()
   await owner.getByRole('button', { name: '上一頁', exact: true }).click()

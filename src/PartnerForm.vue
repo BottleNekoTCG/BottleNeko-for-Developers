@@ -220,7 +220,7 @@ onMounted(load)
 .apply-form .primary { justify-self: end; min-height: 44px; }
 .apply-form :deep(.button:disabled) { cursor: not-allowed; }
 @media (min-width: 901px) and (min-height: 650px) {
-  .apply-intro { position: sticky; top: 38px; }
+  .apply-intro { position: sticky; top: calc(var(--header-offset) + 20px); }
 }
 @media (max-width: 900px) {
   .apply-layout { grid-template-columns: minmax(0, 1fr); max-width: 660px; gap: 20px; }

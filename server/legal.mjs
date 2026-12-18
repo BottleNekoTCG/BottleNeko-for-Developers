@@ -43,10 +43,10 @@ function renderLegalPage(head, body, links, locale) {
   <style>
     *{box-sizing:border-box}body{margin:0;padding-bottom:env(safe-area-inset-bottom);overflow-wrap:anywhere;background:#f8f7fb;color:#201a2b;font:16px/1.75 system-ui,sans-serif}
     .frame{max-width:52rem;margin:auto;padding:0 max(1rem,env(safe-area-inset-right)) 0 max(1rem,env(safe-area-inset-left))}
-    header{padding-top:env(safe-area-inset-top);background:#ffffff;border-bottom:1px solid #e8e3ef}nav .frame{display:flex;flex-wrap:wrap;gap:.25rem 1rem;align-items:center;padding-block:.75rem}
+    header{position:sticky;top:0;max-height:40dvh;overflow-y:auto;padding-top:env(safe-area-inset-top);background:#ffffff;border-bottom:1px solid #e8e3ef}nav .frame{display:flex;flex-wrap:wrap;gap:.25rem 1rem;align-items:center;padding-block:.75rem}
     a{color:#4e2b9f;text-underline-offset:.2em}nav a{display:inline-flex;align-items:center;min-height:44px;font-size:.92rem}
-    nav a:first-child{font-weight:700;margin-inline-end:auto;gap:.65rem;text-decoration:none}
-    @media (max-width:42rem){nav .frame{gap:0;justify-content:space-between;padding-block:.375rem}nav a:first-child{width:100%;min-height:50px}}
+    nav .frame>a:first-child{font-weight:700;margin-inline-end:auto;gap:.65rem;text-decoration:none}
+    @media (max-width:42rem){nav .frame{gap:0;justify-content:space-between;padding-block:.375rem}nav .frame>a:first-child{width:100%;min-height:50px}}
     @media (prefers-color-scheme:dark){nav img{filter:hue-rotate(24deg) saturate(1.12)}}
     nav a[aria-current]{font-weight:700;color:#201a2b}
     .languages{display:flex;gap:1rem;align-items:center;flex-wrap:wrap}.languages [aria-current]{text-decoration-thickness:3px}
