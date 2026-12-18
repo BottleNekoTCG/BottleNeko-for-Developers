@@ -1,13 +1,14 @@
 const cachePrefix = 'bottleneko-developers-offline-'
-const cacheName = cachePrefix + '4'
+const cacheName = cachePrefix + '5'
 const offlinePage = '/pwa/offline.html'
+const offlineScript = '/pwa/offline.js'
 const offlineIcon = '/pwa/icon-192.png'
 const publicPages = new Set(['/', '/developer', '/docs', '/docs/ai', '/changelog', '/feedback', '/apply', '/claim', '/recover'])
 
 self.addEventListener('install', (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(cacheName)
-    await cache.addAll([offlinePage, offlineIcon].map((path) => new Request(path, { cache: 'reload', credentials: 'omit' })))
+    await cache.addAll([offlinePage, offlineIcon, offlineScript].map((path) => new Request(path, { cache: 'reload', credentials: 'omit' })))
     await self.skipWaiting()
   })())
 })
@@ -29,9 +30,9 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(fetch(request).catch(async () => {
       return await caches.match(offlinePage, { cacheName }) ?? Response.error()
     }))
-  } else if (request.destination === 'image' && url.pathname === offlineIcon && !url.search) {
+  } else if ([offlineIcon, offlineScript].includes(url.pathname) && !url.search) {
     event.respondWith((async () => {
-      return await caches.match(offlineIcon, { cacheName }) ?? fetch(request)
+      return await caches.match(url.pathname, { cacheName }) ?? fetch(request)
     })())
   }
 })

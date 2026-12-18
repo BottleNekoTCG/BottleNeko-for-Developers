@@ -1,6 +1,7 @@
 import { openTopic } from './docs-navigation.mjs'
 // Use the actual mail templates, replacing only the SMTP transport.
 import assert from 'node:assert/strict'
+import { Script } from 'node:vm'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { createApplicationMail } from '../server/application-mail.mjs'
@@ -96,7 +97,7 @@ export async function applyForSdk({ owner, developer, origin, partner, messages,
   assert.equal(messages.length, 4)
   for (const body of [receipt, approval]) {
     assert.ok(body.includes('應用名稱｜牌組筆記'))
-    assert.match(body, /換發 token.*原申請的應用名稱.*原聯絡信箱/)
+    assert.match(body, /補發 token.*原申請的應用名稱.*原聯絡信箱/)
   }
   assert.ok(approval.includes(origin + '/docs'))
   assert.ok(approval.includes(origin + '/developer'))
@@ -166,6 +167,14 @@ export async function applyForSdk({ owner, developer, origin, partner, messages,
   assert.ok(html.includes(origin + '/sdk.js'))
   const clientId = html.match(/clientId: "([a-f0-9-]{36})"/)[1]
   assert.equal(clientId, registeredId)
+  const picker = developer.locator('.locale-picker select')
+  for (const lang of ['en', 'ja', 'zh-Hant']) {
+    await picker.selectOption(lang)
+    const code = await developer.locator('#bottleneko-sdk pre').filter({ hasText: 'clientId: "' }).textContent()
+    assert.ok(code.includes('<html lang="' + lang + '">') && code.includes(clientId) && !code.includes(token))
+    const script = code.split('<script type="module">')[1].split('</script>')[0]
+    assert.doesNotThrow(() => new Script(script))
+  }
   await expect(developer.locator('#bottleneko-sdk h2')).toBeInViewport()
   await capture(developer, '06-sdk')
   const reuse = await developer.context().newPage()

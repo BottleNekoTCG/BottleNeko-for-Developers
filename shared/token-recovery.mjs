@@ -1,5 +1,5 @@
 export const recoveryPath = '/recover'
-export const recoveryTitle = '自助補發 token'
+export const recoveryTitle = '補發 token'
 export const recoveryClaimPrefix = 'recover:'
-export const recoveryReminder = '自助換發 token 時，必須填寫原申請的應用名稱，並驗證原聯絡信箱。'
+export const recoveryReminder = '申請補發 token 時，必須填寫原申請的應用名稱，並驗證原聯絡信箱。'
 export const receiptSubject = 'BottleNeko 已收到你的開發者申請'

@@ -1038,7 +1038,7 @@ test('the mail transport identifies a reissued link separately from the original
   await smtp.sendRecovery('mail-fixture', replacement)
   for (const { text } of envelope) {
     assert.ok(text.includes('應用名稱｜' + applicationData.service))
-    assert.match(text, /換發 token.*原申請的應用名稱.*驗證原聯絡信箱/)
+    assert.match(text, /補發 token.*原申請的應用名稱.*驗證原聯絡信箱/)
   }
   const [approved, reissued, retried] = envelope
   assert.notEqual(approved.messageId, reissued.messageId)
@@ -1047,7 +1047,7 @@ test('the mail transport identifies a reissued link separately from the original
   assert.match(reissued.text, /舊 token 已失效/)
 })
 
-test('self-service recovery verifies the original inbox and atomically rotates on one successful claim', async (t) => {
+test('token recovery verifies the original inbox and atomically rotates on one successful claim', async (t) => {
   let now = Date.UTC(2026, 11, 14, 4)
   const codes = []
   const notifications = []

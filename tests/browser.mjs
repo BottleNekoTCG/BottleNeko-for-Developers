@@ -78,7 +78,7 @@ try {
   await verifySocialPreviews()
   await app.listen({ host: '127.0.0.1', port })
   browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL ?? 'chrome' })
-  const ownerContext = await browser.newContext({ viewport: { width: 1440, height: 960 }, permissions: ['clipboard-read', 'clipboard-write'] })
+  const ownerContext = await browser.newContext({ locale: 'zh-TW', viewport: { width: 1440, height: 960 }, permissions: ['clipboard-read', 'clipboard-write'] })
   const owner = await ownerContext.newPage()
   const errors = []
   let signIns = 0
@@ -152,7 +152,7 @@ try {
   await owner.getByRole('button', { name: '關閉紀錄' }).click()
   if (process.env.VISUAL_DIR) await owner.screenshot({ path: process.env.VISUAL_DIR + '/admin.png', fullPage: true })
 
-  const partner = await browser.newPage({ viewport: { width: 393, height: 852 }, acceptDownloads: true })
+  const partner = await browser.newPage({ locale: 'zh-TW', viewport: { width: 393, height: 852 }, acceptDownloads: true })
   partner.on('pageerror', (error) => errors.push(error.message))
   await partner.goto(url + '/docs')
   await expect(partner.locator('.brand-icon')).toHaveAttribute('src', favicon)
@@ -162,6 +162,12 @@ try {
   await partner.getByLabel('開發者 token').fill(token)
   await partner.getByRole('button', { name: '驗證並開啟文件' }).click()
   await expect(partner.getByRole('heading', { name: '快速開始' })).toBeVisible()
+  const language = partner.locator('.locale-picker select')
+  for (const [id, heading] of [['en', 'Quick start'], ['ja', 'クイックスタート'], ['zh-Hant', '快速開始']]) {
+    await language.selectOption(id)
+    await expect(partner.getByRole('heading', { name: heading, exact: true })).toBeVisible()
+    await expect(partner).toHaveTitle(new RegExp(heading))
+  }
   if (process.env.BN_LAYOUT_AUDIT) await reviewLayouts(browser, url, owner, partner)
   if (process.env.VISUAL_DIR) await partner.screenshot({ path: process.env.VISUAL_DIR + '/quick-mobile.png' })
   const menu = partner.getByRole('button', { name: /文件目錄/ })
@@ -270,6 +276,11 @@ try {
     await partner.setViewportSize({ width: 393, height: 852 })
   }
   await partner.getByLabel('開發者或組織').fill('開發者測試')
+  await language.selectOption('ja')
+  await expect(partner.locator('.apply-form h2').first()).toHaveText('開発者情報')
+  await expect(partner.locator('altcha-widget').getByRole('checkbox')).toHaveAccessibleName('私はロボットではありません')
+  await expect(partner.locator('[autocomplete=organization]')).toHaveValue('開發者測試')
+  await language.selectOption('zh-Hant')
   await partner.getByLabel('聯絡人').fill('合作聯絡人')
   await partner.getByLabel('聯絡信箱').fill('contact@example.test')
   await partner.getByLabel('應用名稱').fill('開發者匯入')
@@ -284,7 +295,7 @@ try {
   assert.ok(await partner.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
   const sendCode = partner.getByRole('button', { name: '寄出驗證碼' })
   const submit = partner.getByRole('button', { name: '驗證並提交申請' })
-  await expect(partner.locator('main').getByRole('link', { name: '自助補發 token' })).toHaveAttribute('href', '/recover')
+  await expect(partner.locator('main').getByRole('link', { name: '補發 token' })).toHaveAttribute('href', '/recover')
   await expect(partner.getByRole('heading', { name: '個人資料蒐集告知' })).toBeVisible()
   const privacyLink = partner.getByRole('link', { name: /查看完整個資告知/ })
   const policy = await partner.request.get(new URL(await privacyLink.getAttribute('href'), partner.url()).href)
@@ -364,7 +375,7 @@ try {
   await partner.reload()
   await partner.getByRole('button', { name: '確認領取' }).click()
   await expect(partner.getByRole('alert')).toContainText('領取連結已使用或失效')
-  await expect(partner.locator('main').getByRole('link', { name: '自助補發 token' })).toBeVisible()
+  await expect(partner.locator('main').getByRole('link', { name: '補發 token' })).toBeVisible()
   await partner.goto(url + '/docs')
   await partner.getByLabel('開發者 token').fill(issued)
   await partner.getByRole('button', { name: '驗證並開啟文件' }).click()
@@ -569,10 +580,10 @@ try {
   await partner.setViewportSize({ width: 320, height: 760 })
   await partner.goto(url)
   const footerRecovery = partner.locator('.public-footer a[href="/recover"]')
-  await expect(footerRecovery).toHaveText('自助補發 token')
+  await expect(footerRecovery).toHaveText('補發 token')
   await footerRecovery.click()
   await expect(partner).toHaveURL(url + '/recover')
-  await expect(partner.getByRole('heading', { name: '自助補發 token' })).toBeVisible()
+  await expect(partner.getByRole('heading', { name: '補發 token' })).toBeVisible()
   const recoverySupport = partner.getByRole('link', { name: '聯絡管理員' })
   await expect(recoverySupport).toHaveAttribute('href', 'https://www.facebook.com/BottleNeko')
   await expect(recoverySupport).toHaveAttribute('target', '_blank')
@@ -604,7 +615,7 @@ try {
   assert.notEqual(replacement, issued)
   assert.equal((await app.inject({ url: '/api/token/usage', headers: { authorization: 'Bearer ' + issued } })).statusCode, 401)
 
-  const pwa = await browser.newPage({ viewport: { width: 320, height: 760 } })
+  const pwa = await browser.newPage({ locale: 'zh-TW', viewport: { width: 320, height: 760 } })
   await pwa.goto(url)
   for (const width of [320, 393, 768, 1024]) {
     await pwa.setViewportSize({ width, height: 760 })
@@ -670,7 +681,7 @@ try {
     ['/docs/ai', 'AI 串接指南'],
     ['/apply', '開發者申請'],
     ['/claim', '領取 API token'],
-    ['/recover', '自助補發 token'],
+    ['/recover', '補發 token'],
     ['/admin', '管理員登入'],
   ]
   for (const [path, heading] of publicScreens) {
@@ -711,13 +722,25 @@ try {
   await expect.poll(() => pwa.locator('img').evaluate((image) => image.naturalWidth)).toBe(192)
   assert.equal(await pwa.evaluate(() => fetch('/api/docs').then(() => true, () => false)), false)
   const cachedPaths = await pwa.evaluate(async () => {
-    const cache = await caches.open('bottleneko-developers-offline-4')
+    const cache = await caches.open('bottleneko-developers-offline-5')
     return (await cache.keys()).map((request) => new URL(request.url).pathname).sort()
   })
-  assert.deepEqual(cachedPaths, ['/pwa/icon-192.png', '/pwa/offline.html'])
+  assert.deepEqual(cachedPaths, ['/pwa/icon-192.png', '/pwa/offline.html', '/pwa/offline.js'])
   await pwa.context().setOffline(false)
   await pwa.reload()
   await expect(pwa.getByRole('heading', { name: '版本紀錄', exact: true })).toBeVisible()
+  await pwa.locator('.locale-picker select').selectOption('en')
+  await pwa.goto(url + '/legal/privacy')
+  await expect(pwa.locator('html')).toHaveAttribute('lang', 'en')
+  await expect(pwa.locator('h1')).toContainText('Privacy Policy')
+  await pwa.locator('.languages a[lang=ja]').click()
+  await expect(pwa.locator('h1')).toContainText('プライバシー')
+  await pwa.goto(url + '/docs/ai')
+  await expect(pwa.locator('html')).toHaveAttribute('lang', 'ja')
+  await pwa.context().setOffline(true)
+  await pwa.goto(url + '/docs')
+  await expect(pwa.locator('h1')).toHaveText('オフラインです')
+  await pwa.context().setOffline(false)
   await owner.getByRole('button', { name: '登出', exact: true }).click()
   await expect(owner.getByRole('heading', { name: '管理員登入' })).toBeVisible()
   assert.ok(!(await ownerContext.cookies(url)).some(({ name }) => name === 'bn_admin'))

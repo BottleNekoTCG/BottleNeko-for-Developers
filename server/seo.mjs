@@ -38,14 +38,14 @@ export async function registerSeo(app, origin, serveWeb) {
     .send('User-agent: *\nAllow: /\n\nSitemap: ' + site + '/sitemap.xml\n'))
 
   return {
-    page: (html, path) => renderPage(html, site, path, images),
-    aiHead: renderHead(site, '/docs/ai', images, {
+    page: (html, path, locale) => renderPage(html, site, path, images, locale),
+    aiHead: locale => renderHead(site, '/docs/ai', images, {
       title: 'AI 串接指南｜' + siteName, description: 'BottleNeko 開發者平台的 AI、MCP 和機器可讀文件入口。',
       robots: 'index, follow, max-image-preview:large',
-    }),
-    legalHead: (path, id, title, version) => renderHead(site, path, images, {
+    }, locale),
+    legalHead: (path, id, title, version, locale) => renderHead(site, path, images, {
       title: title + '｜' + siteName, description: siteName + '的' + legalDescriptions[id],
       robots: version === legalVersion ? 'index, follow, max-image-preview:large' : 'noindex, follow',
-    }),
+    }, locale),
   }
 }

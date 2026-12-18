@@ -1,4 +1,5 @@
 <script setup>
+import { t } from './i18n.js'
 import { ref, watch } from 'vue'
 import { Check, Copy, Info } from '@lucide/vue'
 import { copyText } from './client.js'
@@ -23,16 +24,16 @@ async function copyName() {
 
 <template>
   <div class="application-name-note">
-    <strong><Info :size="16" /> 請保存應用名稱</strong>
+    <strong><Info :size="16" /> {{ t('請保存應用名稱') }}</strong>
     <div v-if="name" class="name-row">
       <bdi>{{ name }}</bdi>
-      <button type="button" class="button secondary" aria-label="複製應用名稱" @click="copyName">
+      <button type="button" class="button secondary" :aria-label="t('複製應用名稱')" @click="copyName">
         <component :is="copied ? Check : Copy" :size="15" />
-        <span aria-live="polite">{{ copied ? '已複製' : '複製名稱' }}</span>
+        <span aria-live="polite">{{ copied ? t('已複製') : t('複製名稱') }}</span>
       </button>
     </div>
-    <p v-if="failed" role="alert">請選取上方的應用名稱並手動複製。</p>
-    <p>{{ recoveryReminder }}<slot /></p>
+    <p v-if="failed" role="alert">{{ t('請選取上方的應用名稱並手動複製。') }}</p>
+    <p>{{ t(recoveryReminder) }}<slot /></p>
   </div>
 </template>
 

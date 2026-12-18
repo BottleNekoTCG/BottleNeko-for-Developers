@@ -1,3 +1,6 @@
+import { computed } from 'vue'
+import { locale, t } from './i18n.js'
+
 export async function request(path, { method = 'GET', body, token, invitation, markdown = false } = {}) {
   const headers = { Accept: markdown ? 'text/markdown, application/json' : 'application/json' }
   if (token) headers.Authorization = `Bearer ${token}`
@@ -13,7 +16,7 @@ export async function request(path, { method = 'GET', body, token, invitation, m
   if (response.ok && (markdown || response.headers.get('Content-Type')?.startsWith('text/plain'))) return response.text()
   const data = await response.json()
   if (!response.ok) {
-    const error = new Error(data.error?.message ?? data.message ?? '無法完成要求。')
+    const error = new Error(t(data.error?.message ?? data.message ?? '無法完成要求。'))
     error.status = response.status
     error.code = data.error?.code
     error.retryAfter = response.headers.get('Retry-After')
@@ -22,15 +25,15 @@ export async function request(path, { method = 'GET', body, token, invitation, m
   return data
 }
 
-export const dateTime = (value) => value == null ? '—' : new Intl.DateTimeFormat('zh-TW', {
+export const dateTime = (value) => value == null ? '—' : new Intl.DateTimeFormat(locale.value, {
   timeZone: 'Asia/Taipei', dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23',
 }).format(value)
 
-export const number = (value) => new Intl.NumberFormat('zh-TW').format(value ?? 0)
+export const number = (value) => new Intl.NumberFormat(locale.value).format(value ?? 0)
 export const normalizedSearch = (value) => value.normalize('NFKC').trim().toLowerCase()
-export const statusLabels = { active: '使用中', paused: '已暫停', revoked: '已撤銷', expired: '已到期' }
+export const statusLabels = computed(() => ({ active: t('使用中'), paused: t('已暫停'), revoked: t('已撤銷'), expired: t('已到期') }))
 
 export async function copyText(value) {
-  if (!navigator.clipboard?.writeText) throw new Error('請選取內容並使用瀏覽器的複製功能。')
+  if (!navigator.clipboard?.writeText) throw new Error(t('請選取內容並使用瀏覽器的複製功能。'))
   await navigator.clipboard.writeText(value)
 }

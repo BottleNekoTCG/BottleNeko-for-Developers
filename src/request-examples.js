@@ -1,3 +1,5 @@
+import { t } from './i18n.js'
+
 // Only pass validated deck codes here. The developer's credential must never be
 // interpolated into a copyable example.
 export function requestExamples(url, body) {
@@ -10,7 +12,7 @@ export function requestExamples(url, body) {
   ]
   const js = [
     'const token = process.env.BOTTLENEKO_TOKEN',
-    'if (!token) throw new Error("請設定 BOTTLENEKO_TOKEN")',
+    'if (!token) throw new Error(' + JSON.stringify(t('請設定 BOTTLENEKO_TOKEN')) + ')',
     'const response = await fetch("' + url + '", {',
     ...(body ? ['  method: "POST",', '  body: JSON.stringify(' + json + '),'] : []),
     '  headers: {',

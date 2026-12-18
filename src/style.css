@@ -479,3 +479,31 @@ label :is(input:not([type=checkbox]), select, textarea) { font-weight: 400; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; }
 }
+
+/* Leave room for translated labels without moving the mobile navigation. */
+html:lang(ja) { font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic", sans-serif; }
+.login-header { align-items: center; gap: 16px; }
+:where(.public-shell, .admin-shell, .admin-login) { overflow-wrap: anywhere; }
+.public-footer { flex-wrap: wrap; }
+@media (min-width: 768px) and (max-width: 1120px) {
+  .public-header-inner, .public-nav { gap: 5px; }
+  .public-nav svg { display: none; }
+  .public-nav a, .developer-link { padding-inline: 7px; font-size: 13px; }
+}
+@media (min-width: 768px) and (max-width: 850px) {
+  .public-nav .short-tab-label { display: inline; }
+  .public-nav .long-tab-label { display: none; }
+}
+@media (max-width: 767px) {
+  .public-header-inner .locale-picker { margin-inline-start: auto; }
+  .public-header-inner { gap: 4px; }
+  .public-nav a:lang(en), .sidebar nav button:lang(en) { white-space: normal; overflow-wrap: normal; font-size: clamp(9px, 2.8vw, 11px); }
+}
+@media (max-width: 430px) {
+  .sidebar-bottom span { display: none; }
+  .sidebar-bottom :is(a, button) { justify-content: center; min-width: 44px; }
+}
+@media (max-width: 360px) {
+  .public-header-inner .brand { gap: 4px; font-size: 15px; }
+  .developer-link { padding-inline: 7px; }
+}

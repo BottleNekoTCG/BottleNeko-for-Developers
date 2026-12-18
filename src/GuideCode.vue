@@ -1,4 +1,5 @@
 <script setup>
+import { t } from './i18n.js'
 import { computed, ref, watch } from 'vue'
 import { Check, Copy } from '@lucide/vue'
 import { copyText } from './client.js'
@@ -31,12 +32,12 @@ async function copy() {
             :aria-pressed="language === name" @click="selected = name">{{ name }}</button>
         </template>
       </div>
-      <button class="icon-button" type="button" :aria-label="'複製 ' + (label || language) + ' 範例'" @click="copy">
+      <button class="icon-button" type="button" :aria-label="t('複製 ') + (label || language) + t(' 範例')" @click="copy">
         <Check v-if="copied" :size="16" /><Copy v-else :size="16" />
-        <span aria-live="polite">{{ copied ? '已複製' : '複製' }}</span>
+        <span aria-live="polite">{{ copied ? t('已複製') : t('複製') }}</span>
       </button>
     </div>
-    <pre tabindex="0" :aria-label="(label || language) + ' 範例內容'">{{ code }}</pre>
+    <pre tabindex="0" :aria-label="(label || language) + t(' 範例內容')">{{ code }}</pre>
   </div>
   <p v-if="error" class="feedback error" role="alert">{{ error }}</p>
 </template>

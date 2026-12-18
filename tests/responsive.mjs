@@ -52,15 +52,34 @@ export async function checkTheme(page) {
 
 // Use the existing in-memory fixtures. No live credentials or API calls.
 export async function reviewLayouts(browser, origin, owner, docs) {
-  const page = await browser.newPage({ colorScheme: 'dark', reducedMotion: 'reduce' })
+  const page = await browser.newPage({ locale: 'zh-TW', colorScheme: 'dark', reducedMotion: 'reduce' })
   const publicPaths = ['/', '/apply', '/claim', '/recover', '/docs', '/docs/ai', '/developer', '/admin', '/changelog', '/feedback',
     ...legalDocuments.map(({ id }) => '/legal/' + legalVersion + '/' + id)]
   const admin = await owner.context().newPage()
   const failures = []
   async function review(target, name) {
+    await checkSizes(target, name)
+    const picker = target.locator('.locale-picker select')
+    if (await picker.count()) {
+      for (const locale of ['en', 'ja']) {
+        await picker.selectOption(locale)
+        await expect(target.locator('html')).toHaveAttribute('lang', locale)
+        await checkSizes(target, locale + '-' + name, true)
+      }
+      await picker.selectOption('zh-Hant')
+    } else {
+      await expect(target.locator('.languages')).toBeVisible()
+      for (const locale of ['en', 'ja', 'zh-Hant']) {
+        await target.locator('.languages a[lang=' + locale + ']').click()
+        await expect(target.locator('html')).toHaveAttribute('lang', locale)
+        if (locale !== 'zh-Hant') await checkSizes(target, locale + '-' + name, true)
+      }
+    }
+  }
+  async function checkSizes(target, name, localized = false) {
     for (const width of widths) {
       await target.setViewportSize({ width, height: width === 767 ? 390 : 820 })
-      for (const colorScheme of ['light', 'dark']) {
+      for (const colorScheme of localized ? ['light'] : ['light', 'dark']) {
         await target.emulateMedia({ colorScheme, reducedMotion: 'reduce' })
         try { await inspect(target, name + ' ' + colorScheme) } catch (error) { failures.push(error.message.split('\n')[0]) }
       }
@@ -112,7 +131,7 @@ export async function reviewLayouts(browser, origin, owner, docs) {
     await review(docs, 'developer-panel')
     await docs.locator('.developer-panel a[href="/docs"]').click()
     await expect(docs.locator('#start')).toBeVisible()
-    console.log('Layout audit:', publicPaths.length, 'public pages, Firebase login, developer panel,', Object.keys(adminRoutes).length, 'admin pages,', topics.length, 'topics at', widths.length, 'widths in light and dark modes.')
+    console.log('Layout audit:', publicPaths.length, 'public pages, Firebase login, developer panel,', Object.keys(adminRoutes).length, 'admin pages,', topics.length, 'topics at', widths.length, 'widths for zh-Hant (light and dark), en and ja.')
     assert.equal(failures.length, 0, failures.join('\n'))
   } finally {
     await page.close()

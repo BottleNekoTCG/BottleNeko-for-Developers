@@ -1,3 +1,5 @@
+import { siteLocale } from './site-locale.mjs'
+import { translate } from '../shared/i18n.mjs'
 import { readFile, readdir } from 'node:fs/promises'
 import { randomInt, randomUUID, timingSafeEqual } from 'node:crypto'
 import { isIP } from 'node:net'
@@ -33,6 +35,7 @@ const adminSessionLifetime = 400 * daySeconds
 const pwaFiles = {
   '/manifest.webmanifest': 'application/manifest+json; charset=utf-8',
   '/sw.js': 'text/javascript; charset=utf-8',
+  '/pwa/offline.js': 'text/javascript; charset=utf-8',
   '/pwa/offline.html': 'text/html; charset=utf-8',
   '/pwa/icon-180.png': 'image/png',
   '/pwa/icon-192.png': 'image/png',
@@ -465,8 +468,11 @@ export async function buildApp(config) {
   app.get(changelogMarkdownPath, async (_request, reply) => reply.type('text/markdown; charset=utf-8').send(machineChangelog(origin)))
   const seo = await registerSeo(app, origin, serveWeb)
   for (const { id, version, path, html } of await legalPages(seo.legalHead)) {
-    if (version === legalVersion) app.get('/legal/' + id, async (_request, reply) => reply.redirect(path))
-    app.get(path, async (_request, reply) => reply.type('text/html; charset=utf-8').send(html))
+    if (version === legalVersion) app.get('/legal/' + id, async (request, reply) => {
+      siteLocale(request, reply)
+      return reply.redirect(path)
+    })
+    app.get(path, async (request, reply) => reply.type('text/html; charset=utf-8').send(html[siteLocale(request, reply)]))
   }
   app.get('/manage/auth-config', async () => firebaseOwner
     ? { kind: 'firebase', firebase: firebaseOwner.publicConfig }
@@ -639,7 +645,7 @@ export async function buildApp(config) {
     const payload = validate(claimSchema, request.body, reply)
     if (!payload) return
     const claim = store.claimApplication(payload.code)
-    if (!claim) return error(reply, 404, 'CLAIM_UNAVAILABLE', '領取連結已使用或失效。可從平台自助補發。')
+    if (!claim) return error(reply, 404, 'CLAIM_UNAVAILABLE', '領取連結已使用或失效。')
     return claim
   })
   app.get('/manage/usage', { preHandler: admin }, async (request, reply) => {
@@ -684,11 +690,13 @@ export async function buildApp(config) {
     .header('Link', discoveryLinks)
     .type('text/plain; charset=utf-8')
     .send(publicAiIndex(origin)))
-  const aiPage = publicAiPage(seo.aiHead)
-  app.get('/docs/ai', async (_request, reply) => reply
-    .header('Link', discoveryLinks)
-    .type('text/html; charset=utf-8')
-    .send(aiPage))
+  app.get('/docs/ai', async (request, reply) => {
+    const locale = siteLocale(request, reply)
+    return reply
+      .header('Link', discoveryLinks)
+      .type('text/html; charset=utf-8')
+      .send(publicAiPage(seo.aiHead(locale), locale))
+  })
   app.get('/api/developer', { exposeHeadRoute: false, preHandler: authorize('/api/developer', { includeUsage: true }) }, async (request) => {
     const { label, minuteLimit, dayLimit, expiresAt, usage, popupRegistration, oauthPopupOrigin, oauthPopupClientId } = request.access
     return { label, minuteLimit, dayLimit, expiresAt, usage, popupEnabled, oauthPopupOrigin, oauthPopupClientId,
@@ -823,11 +831,17 @@ export async function buildApp(config) {
     })
     for (const [path, type] of Object.entries(pwaFiles)) {
       const file = await readFile(new URL('.' + path, root))
-      app.get(path, async (_request, reply) => reply.type(type).send(file))
+      if (path === '/manifest.webmanifest') {
+        const manifest = JSON.parse(file)
+        app.get(path, async (request, reply) => {
+          const lang = siteLocale(request, reply)
+          return reply.type(type).send(JSON.stringify({ ...manifest, lang, description: translate(lang, manifest.description) }))
+        })
+      } else app.get(path, async (_request, reply) => reply.type(type).send(file))
     }
     for (const path of paths) {
-      const html = seo.page(index, path)
-      app.get(path, async (_request, reply) => {
+      app.get(path, async (request, reply) => {
+        const html = seo.page(index, path, siteLocale(request, reply))
         if (path === '/' || path === '/docs') reply.header('Link', discoveryLinks)
         if (path === '/apply' || path === recoveryPath || path === feedbackPath) reply.header('Content-Security-Policy', csp + "; worker-src 'self' blob:")
         if (firebaseOwner && Object.values(adminRoutes).includes(path)) {

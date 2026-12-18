@@ -1,4 +1,5 @@
 <script setup>
+import { t, Message } from './i18n.js'
 import { computed, reactive, ref, watch } from 'vue'
 import { Play } from '@lucide/vue'
 import { operationPath } from '../shared/operation-path.mjs'
@@ -67,7 +68,7 @@ async function testCall() {
     if (inputs.value === input) result.value = response
   } catch (error) {
     if ([401, 403].includes(error.status)) emit('access-failure', error)
-    else if (inputs.value === input) message.value = error.retryAfter ? `${error.message} 請在 ${error.retryAfter} 秒後再試。` : error.message
+    else if (inputs.value === input) message.value = error.retryAfter ? error.message + ' ' + t('請在 {0} 秒後再試。', error.retryAfter) : error.message
   } finally {
     testing.value = false
     if (props.operation.charged) emit('usage-change')
@@ -79,22 +80,22 @@ async function testCall() {
 <template>
   <section :id="operation.id">
     <div class="endpoint"><span class="method" :class="{ post: operation.method === 'POST' }">{{ operation.method }}</span><code>{{ operation.path }}</code></div>
-    <h2>{{ operation.name }}</h2>
+    <h2>{{ t(operation.name) }}</h2>
 
-    <p v-if="operation.body">先輸入 1–{{ operation.batchLimit }} 組代碼。結果按輸入順序排列，重複的代碼也會重複扣除配額。HTTP 200 代表批次已處理，仍須逐筆檢查 <code>status</code>。成功項目讀取 <code>deck</code> 或 <code>txt</code>，失敗項目讀取 <code>error.code</code>。</p>
-    <p v-else-if="operation.charged">從主站公開牌組網址取出 <code>/ws/deck/</code> 後的代碼。私人、下架、刪除或不存在的牌組都回傳 404。</p>
-    <p v-else>{{ operation.description }}檢查 <code>limits.perMinute</code> 和 <code>limits.perDay</code>，用 <code>remaining</code> 決定還能查幾次，用 <code>resetsAt</code> 顯示下一次重置時間。</p>
-    <p v-if="operation.charged" class="guide-note">只需要卡號和張數，選 <code>card</code>。需要牌組描述、作者和卡片效果，選 <code>json</code>。要主站的卡片 TXT，選 <code>txt</code>。</p>
+    <p v-if="operation.body"><Message text="先輸入 1–{0} 組代碼。結果按輸入順序排列，重複的代碼也會重複扣除配額。HTTP 200 代表批次已處理，仍須逐筆檢查 {1}。成功項目讀取 {2} 或 {3}，失敗項目讀取 {4}。">{{ operation.batchLimit }}<code>status</code><code>deck</code><code>txt</code><code>error.code</code></Message></p>
+    <p v-else-if="operation.charged"><Message text="從主站公開牌組網址取出 {0} 後的代碼。私人、下架、刪除或不存在的牌組都回傳 404。"><code>/ws/deck/</code></Message></p>
+    <p v-else><Message text="{0}檢查 {1} 和 {2}，用 {3} 決定還能查幾次，用 {4} 顯示下一次重置時間。">{{ t(operation.description) }}<code>limits.perMinute</code><code>limits.perDay</code><code>remaining</code><code>resetsAt</code></Message></p>
+    <p v-if="operation.charged" class="guide-note"><Message text="只需要卡號和張數，選 {0}。需要牌組描述、作者和卡片效果，選 {1}。要主站的卡片 TXT，選 {2}。"><code>card</code><code>json</code><code>txt</code></Message></p>
     <form class="try-form" @submit.prevent="testCall">
       <fieldset class="try-fields" :disabled="testing">
-        <legend>測試呼叫 <small>{{ operation.charged ? '計入此 token 的牌組查詢配額' : '免扣牌組查詢配額' }}</small></legend>
-        <label v-if="operation.body" class="stack">牌組碼<textarea v-model="codes" rows="2" :placeholder="operation.body.codes[0]" required /><small>每行一組，也可用逗號分隔。</small></label>
+        <legend>{{ t('測試呼叫') }} <small>{{ operation.charged ? t('計入此 token 的牌組查詢配額') : t('免扣牌組查詢配額') }}</small></legend>
+        <label v-if="operation.body" class="stack">{{ t('牌組碼') }}<textarea v-model="codes" rows="2" :placeholder="operation.body.codes[0]" required /><small>{{ t('每行一組，也可用逗號分隔。') }}</small></label>
         <div v-if="testParameters.length" class="try-grid">
           <label v-for="parameter in testParameters" :key="inputId(parameter)" :for="inputId(parameter)">
-            {{ parameter.name }}<small v-if="!parameter.required">選填</small>
+            {{ parameter.name }}<small v-if="!parameter.required">{{ t('選填') }}</small>
             <select v-if="parameter.schema.enum || parameter.schema.type === 'boolean'" :id="inputId(parameter)" v-model="values[inputId(parameter)]">
-              <option v-if="!parameter.schema.enum" :value="undefined">否</option>
-              <option v-for="choice in (parameter.schema.enum ?? ['true'])" :key="choice" :value="choice">{{ choice === 'true' ? '是' : choice }}</option>
+              <option v-if="!parameter.schema.enum" :value="undefined">{{ t('否') }}</option>
+              <option v-for="choice in (parameter.schema.enum ?? ['true'])" :key="choice" :value="choice">{{ choice === 'true' ? t('是') : choice }}</option>
             </select>
             <input v-else
               :id="inputId(parameter)"
@@ -109,60 +110,60 @@ async function testCall() {
             />
           </label>
         </div>
-        <small v-if="formatParam?.schema.enum.includes('txt')" class="try-hint"><code>group</code>、<code>en</code>、<code>rare</code> 僅於 <code>format=txt</code> 時生效。</small>
-        <p v-if="inputs.invalid" class="feedback error" role="alert">請只填代碼，限 1–100 個英數字、底線或連字號。{{ operation.body ? '一次最多 ' + operation.batchLimit + ' 組。' : '' }}</p>
-        <button class="button primary" :disabled="testing || inputs.invalid || inputs.missing"><Play :size="15" /> {{ testing ? '呼叫中…' : '送出要求' }}</button>
+        <small v-if="formatParam?.schema.enum.includes('txt')" class="try-hint"><Message text="{0}、{1}、{2} 僅於 {3} 時生效。"><code>group</code><code>en</code><code>rare</code><code>format=txt</code></Message></small>
+        <p v-if="inputs.invalid" class="feedback error" role="alert">{{ t('請只填代碼，限 1–100 個英數字、底線或連字號。') }}{{ operation.body ? t('一次最多 ') + operation.batchLimit + t(' 組。') : '' }}</p>
+        <button class="button primary" :disabled="testing || inputs.invalid || inputs.missing"><Play :size="15" /> {{ testing ? t('呼叫中…') : t('送出要求') }}</button>
       </fieldset>
     </form>
     <p v-if="message" class="feedback error" role="alert">{{ message }}</p>
     <div v-if="result !== null" class="code-block response-code">
-      <div><span>實際回應</span><span>200 OK</span></div>
-      <pre tabindex="0" aria-label="實際回應內容">{{ displayResult }}</pre>
+      <div><span>{{ t('實際回應') }}</span><span>200 OK</span></div>
+      <pre tabindex="0" :aria-label="t('實際回應內容')">{{ displayResult }}</pre>
     </div>
-    <h3>在後端呼叫</h3>
-    <p>先<a class="text-link" href="#auth">設定環境變數</a>。<template v-if="operation.charged">請在上方填入有效的牌組碼，範例會同步更新。</template>複製程式碼不會送出要求。</p>
-    <p v-if="inputs.invalid">請先修正牌組碼，再複製範例。</p>
+    <h3>{{ t('在後端呼叫') }}</h3>
+    <p>{{ t('先') }}<a class="text-link" href="#auth">{{ t('設定環境變數') }}</a>{{ t('。') }}<template v-if="operation.charged">{{ t('請在上方填入有效的牌組碼，範例會同步更新。') }}</template>{{ t('複製程式碼不會送出要求。') }}</p>
+    <p v-if="inputs.invalid">{{ t('請先修正牌組碼，再複製範例。') }}</p>
     <GuideCode v-else :examples="examples" />
-    <h3 v-if="operation.charged">參數與回應</h3>
-    <p v-if="operation.charged">預設格式為 <code>json</code>。<code>card</code> 依完整卡號合併張數。{{ operation.body ? '批次一律回傳 JSON 陣列，即使選用 txt 也請解析各筆的 txt 欄位。' : '單筆 txt 回傳純文字，其他格式請解析 JSON。' }}</p>
+    <h3 v-if="operation.charged">{{ t('參數與回應') }}</h3>
+    <p v-if="operation.charged">{{ t('預設格式為') }} <code>json</code>{{ t('。') }}<code>card</code> {{ t('依完整卡號合併張數。') }}{{ operation.body ? t('批次一律回傳 JSON 陣列，即使選用 txt 也請解析各筆的 txt 欄位。') : t('單筆 txt 回傳純文字，其他格式請解析 JSON。') }}</p>
     <div v-if="operation.parameters.length || operation.body" class="table-scroll">
       <table class="data-table card-table parameter-table">
-        <thead><tr><th>參數</th><th>位置</th><th>必填</th><th>說明</th></tr></thead>
+        <thead><tr><th>{{ t('參數') }}</th><th>{{ t('位置') }}</th><th>{{ t('必填') }}</th><th>{{ t('說明') }}</th></tr></thead>
         <tbody>
           <tr v-for="parameter in operation.parameters" :key="inputId(parameter)">
             <td class="list-identity"><code>{{ parameter.name }}</code></td>
-            <td data-label="位置">{{ parameter.in }}</td>
-            <td data-label="必填">{{ parameter.required ? '是' : '否' }}</td>
-            <td class="card-wide">{{ parameter.description }}</td>
+            <td :data-label="t('位置')">{{ parameter.in }}</td>
+            <td :data-label="t('必填')">{{ parameter.required ? t('是') : t('否') }}</td>
+            <td class="card-wide">{{ t(parameter.description) }}</td>
           </tr>
           <tr v-if="operation.body">
             <td class="list-identity"><code>codes</code></td>
-            <td data-label="位置">JSON body</td>
-            <td data-label="必填">是</td>
-            <td class="card-wide">牌組碼字串陣列，1–{{ operation.batchLimit }} 組。</td>
+            <td :data-label="t('位置')">JSON body</td>
+            <td :data-label="t('必填')">{{ t('是') }}</td>
+            <td class="card-wide"><Message text="牌組碼字串陣列，1–{0} 組。">{{ operation.batchLimit }}</Message></td>
           </tr>
         </tbody>
       </table>
     </div>
     <details class="operation-details">
-      <summary>回應範例</summary>
-      <div class="code-block response-code"><div><span>{{ typeof sample === 'string' ? 'TXT' : 'JSON' }}</span><span>200 OK</span></div><pre tabindex="0" aria-label="回應範例內容">{{ printable(sample) }}</pre></div>
+      <summary>{{ t('回應範例') }}</summary>
+      <div class="code-block response-code"><div><span>{{ typeof sample === 'string' ? 'TXT' : 'JSON' }}</span><span>200 OK</span></div><pre tabindex="0" :aria-label="t('回應範例內容')">{{ printable(sample) }}</pre></div>
     </details>
     <details class="operation-details">
-      <summary>狀態碼</summary>
+      <summary>{{ t('狀態碼') }}</summary>
       <div class="table-scroll">
         <table class="data-table card-table">
-          <thead><tr><th>HTTP</th><th>代碼</th><th>說明</th></tr></thead>
+          <thead><tr><th>HTTP</th><th>{{ t('代碼') }}</th><th>{{ t('說明') }}</th></tr></thead>
           <tbody>
             <tr v-for="entry in operation.responses" :key="entry.code">
               <td data-label="HTTP">{{ entry.code }}</td>
-              <td data-label="代碼"><code>{{ entry.label }}</code></td>
-              <td class="card-wide">{{ entry.description }}</td>
+              <td :data-label="t('代碼')"><code>{{ t(entry.label) }}</code></td>
+              <td class="card-wide">{{ t(entry.description) }}</td>
             </tr>
           </tbody>
         </table>
       </div>
     </details>
-    <p v-if="operation.charged">查詢失敗時請看<a class="text-link" href="#errors">錯誤排查</a>。若要讀取登入者的私人牌組摘要，請改用<a class="text-link" href="#my-decks">我的牌組列表</a>。</p>
+    <p v-if="operation.charged"><Message text="查詢失敗時請看{0}。若要讀取登入者的私人牌組摘要，請改用{1}。"><a class="text-link" href="#errors">{{ t('錯誤排查') }}</a><a class="text-link" href="#my-decks">{{ t('我的牌組列表') }}</a></Message></p>
   </section>
 </template>

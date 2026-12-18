@@ -1,4 +1,5 @@
 <script setup>
+import { locale, t } from './i18n.js'
 import { nextTick, onMounted, ref, watch } from 'vue'
 import { request } from './client.js'
 
@@ -36,7 +37,7 @@ async function sendVerification() {
     await nextTick()
     codeInput.value?.focus()
   } catch (error) {
-    message.value = error.retryAfter ? `${error.message} 請在 ${error.retryAfter} 秒後再試。` : error.message
+    message.value = error.retryAfter ? error.message + ' ' + t('請在 {0} 秒後再試。', error.retryAfter) : error.message
   } finally {
     sending.value = false
     challenge.value = ''
@@ -58,24 +59,24 @@ onMounted(async () => {
     available.value = result.available
     if (!available.value) return
     await import('altcha')
-    await import('altcha/i18n/zh-tw')
+    await Promise.all([import('altcha/i18n/zh-tw'), import('altcha/i18n/ja')])
     widgetReady.value = true
-  } catch { message.value = '暫時無法載入信箱驗證，請重新整理後再試。' }
+  } catch { message.value = t('暫時無法載入信箱驗證，請重新整理後再試。') }
 })
 </script>
 
 <template>
   <section class="application-email">
-    <h2>聯絡信箱驗證</h2>
-    <label class="stack">{{ emailLabel }}<input ref="emailInput" v-model="email" :readonly="sending || busy" type="email" autocomplete="email" maxlength="160" required /></label>
+    <h2>{{ t('聯絡信箱驗證') }}</h2>
+    <label class="stack">{{ t(emailLabel) }}<input ref="emailInput" v-model="email" :readonly="sending || busy" type="email" autocomplete="email" maxlength="160" required /></label>
     <template v-if="available">
-      <altcha-widget v-if="widgetReady" ref="widget" challenge="/onboarding/challenge" language="zh-tw" auto="off" @statechange="challenge = $event.detail.state === 'verified' ? $event.detail.payload : ''" @expired="challenge = ''" />
-      <button class="button secondary" type="button" :disabled="!challenge || sending || busy" @click="sendVerification">{{ sending ? '寄送中…' : verificationId ? '重新寄送驗證碼' : '寄出驗證碼' }}</button>
+      <altcha-widget v-if="widgetReady" ref="widget" challenge="/onboarding/challenge" :language="locale === 'zh-Hant' ? 'zh-tw' : locale" auto="off" @statechange="challenge = $event.detail.state === 'verified' ? $event.detail.payload : ''" @expired="challenge = ''" />
+      <button class="button secondary" type="button" :disabled="!challenge || sending || busy" @click="sendVerification">{{ sending ? t('寄送中…') : verificationId ? t('重新寄送驗證碼') : t('寄出驗證碼') }}</button>
     </template>
-    <p v-else-if="available === false">驗證信目前無法寄送，請稍後再試。</p>
+    <p v-else-if="available === false">{{ t('驗證信目前無法寄送，請稍後再試。') }}</p>
     <div v-if="verificationId" class="stack">
-      <p role="status">已寄出驗證信，請查閱收件匣或垃圾郵件。驗證碼 10 分鐘內有效。</p>
-      <label class="stack">Email 驗證碼<input ref="codeInput" v-model.trim="verificationCode" :form="formId" :readonly="busy" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required /></label>
+      <p role="status">{{ t('已寄出驗證信，請查閱收件匣或垃圾郵件。驗證碼 10 分鐘內有效。') }}</p>
+      <label class="stack">{{ t('Email 驗證碼') }}<input ref="codeInput" v-model.trim="verificationCode" :form="formId" :readonly="busy" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required /></label>
     </div>
     <p v-if="message" class="feedback error" role="alert">{{ message }}</p>
   </section>

@@ -14,7 +14,7 @@ export default [
     languageOptions: { globals: globals.node },
   },
   {
-    files: ['src/**/*.{js,vue}'],
+    files: ['src/**/*.{js,vue}', 'public/pwa/*.js'],
     languageOptions: { globals: globals.browser },
     rules: { 'vue/multi-word-component-names': 'off' },
   },

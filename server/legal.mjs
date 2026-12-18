@@ -1,4 +1,7 @@
 import { readFile } from 'node:fs/promises'
+import { languages, translate } from '../shared/i18n.mjs'
+import { languageLinks } from './site-locale.mjs'
+import legalText from './legal-text.json' with { type: 'json' }
 import MarkdownIt from 'markdown-it'
 import { legalDocuments, legalVersion } from '../shared/legal.mjs'
 
@@ -10,20 +13,28 @@ export async function legalPages(legalHead) {
   return Promise.all(publishedVersions.flatMap((version) => legalDocuments.map(async ({ id, title, filename }) => {
     const path = '/legal/' + version + '/'
     const raw = await readFile(new URL('../docs/legal/' + version + '/' + filename, import.meta.url), 'utf8')
-    const body = markdown.render(raw.replace(/\]\(([^/)]+\.md)\)/g, (match, file) => {
-      const linked = legalDocuments.find((document) => document.filename === file)
-      return linked ? '](' + path + linked.id + ')' : match
-    }))
-    const links = legalDocuments.map((document) =>
-      '<a href="' + path + document.id + '"' + (document.id === id ? ' aria-current="page"' : '') + '>' + document.title + '</a>',
-    ).join('')
-    return { id, version, path: path + id, html: renderLegalPage(legalHead(path + id, id, title, version), body, links) }
+    const html = {}
+    for (const locale of Object.keys(languages)) {
+      const t = text => translate(locale, text)
+      const content = locale === 'zh-Hant' ? raw : raw.split('\n').map(line => legalText[line]?.[locale] ?? line).join('\n')
+      const body = markdown.render(content.replace(/\]\(([^/)]+\.md)\)/g, (match, file) => {
+        const linked = legalDocuments.find((document) => document.filename === file)
+        return linked ? '](' + path + linked.id + ')' : match
+      }))
+      const links = legalDocuments.map((document) =>
+        '<a href="' + path + document.id + '"' + (document.id === id ? ' aria-current="page"' : '') + '>' + t(document.title) + '</a>',
+      ).join('')
+      html[locale] = renderLegalPage(legalHead(path + id, id, title, version, locale), body, links, locale)
+    }
+    return { id, version, path: path + id, html }
   })))
 }
 
-function renderLegalPage(head, body, links) {
+function renderLegalPage(head, body, links, locale) {
+  const t = text => translate(locale, text)
+  const note = locale === 'zh-Hant' ? '' : '<p>' + t('譯文僅供參考。') + ' <a href="?lang=zh-Hant" lang="zh-Hant">繁體中文原文</a></p>'
   return `<!doctype html>
-<html lang="zh-Hant">
+<html lang="${locale}">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -38,6 +49,7 @@ function renderLegalPage(head, body, links) {
     @media (max-width:42rem){nav .frame{gap:0;justify-content:space-between;padding-block:.375rem}nav a:first-child{width:100%;min-height:50px}}
     @media (prefers-color-scheme:dark){nav img{filter:hue-rotate(24deg) saturate(1.12)}}
     nav a[aria-current]{font-weight:700;color:#201a2b}
+    .languages{display:flex;gap:1rem;align-items:center;flex-wrap:wrap}.languages [aria-current]{text-decoration-thickness:3px}
     article{margin:1.5rem 0 2.75rem;padding:clamp(1rem,4vw,2.25rem);background:white;border:1px solid #e8e3ef;border-radius:1rem}
     h1,h2{line-height:1.35}h1{margin:0;font-size:clamp(1.5rem,4vw,2.25rem)}h2{font-size:1.2rem;margin:1.75rem 0 .5rem}p{margin:.5rem 0 .9rem}
     blockquote{color:#696275;border-inline-start:3px solid #e8e3ef;margin:.85rem 0;padding-inline-start:.75rem}
@@ -46,7 +58,7 @@ function renderLegalPage(head, body, links) {
   </style>
 </head>
 <body>
-  <header><nav aria-label="法律文件"><div class="frame"><a href="/"><img src="/pwa/icon-192.png" alt="" width="40" height="40">BottleNeko 開發者平台</a>${links}</div></nav></header>
-  <main class="frame"><article>${body}</article></main>
+  <header><nav aria-label="${t('法律文件')}"><div class="frame"><a href="/"><img src="/pwa/icon-192.png" alt="" width="40" height="40">${t('BottleNeko 開發者平台')}</a>${links}${languageLinks(locale)}</div></nav></header>
+  <main class="frame"><article>${note}${body}</article></main>
 </body></html>`
 }

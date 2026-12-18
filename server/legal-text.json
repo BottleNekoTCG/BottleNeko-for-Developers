@@ -1,0 +1,334 @@
+{
+  "# 貓罐子開發者平台服務條款": {
+    "en": "# BottleNeko Developers Terms of Service",
+    "ja": "# BottleNeko 開発者サイト利用規約"
+  },
+  "> 2026 年 12 月 18 日，自發布時生效。": {
+    "en": "> Effective on publication, December 18, 2026.",
+    "ja": "> 2026 年 12 月 18 日、公開時に発効。"
+  },
+  "## 適用範圍": {
+    "en": "## Scope",
+    "ja": "## 適用範囲"
+  },
+  "本條款適用於貓罐子提供的開發者平台，包括申請、開發者 token、API、MCP 與文件。申請及使用亦適用[《API 使用規範》](api-acceptable-use.md)。從主站建立、發布或管理牌組時，適用[主站服務條款](https://bottleneko.app/eula/)及主站的公開設定。": {
+    "en": "These terms cover applications, developer tokens, APIs, MCP and documentation on BottleNeko Developers. Our [API usage policy](api-acceptable-use.md) also applies to applications and use. Creating, publishing or managing decks on the main site is subject to its [terms](https://bottleneko.app/eula/) and visibility settings.",
+    "ja": "本規約は、BottleNeko が提供する開発者サイトの申請、開発者トークン、API、MCP、文書に適用されます。申請と利用には [API 利用ポリシー](api-acceptable-use.md) も適用されます。本サイトでのデッキの作成、公開、管理には[本サイトの利用規約](https://bottleneko.app/eula/)と公開設定が適用されます。"
+  },
+  "## 申請、核准與商用": {
+    "en": "## Applications, approval and commercial use",
+    "ja": "## 申請、承認、商用利用"
+  },
+  "請以正確的聯絡資訊提出申請，說明應用程式、使用流程、資料用途與預計使用量。代表組織申請的人應有權代表該組織接受條款。核准後，開發者得在核准的應用、用途、期間與配額內使用 API。用途或使用情境發生實質變更時，請在變更用途前提出申請。": {
+    "en": "Provide accurate contact details and describe your app, user flow, data use and expected volume. Anyone applying for an organization must be authorized to accept these terms on its behalf. Use the API only for the approved app, purpose, period and quota. Apply before making material changes to the purpose or use case.",
+    "ja": "正確な連絡先と、アプリ、利用の流れ、データの用途、想定利用量を申告してください。組織の代理で申請する方には、組織を代表して本規約に同意する権限が必要です。承認されたアプリ、目的、期間、利用枠の範囲内で API を利用できます。目的や利用場面を大きく変える場合は事前に申請してください。"
+  },
+  "商用須由貓罐子逐案書面核准。以 API 支援商店商品比對、導購、收費服務、廣告或其他商業用途時，請在申請時說明商業模式、實際使用流程，以及資料會如何展示、保存或提供給第三方。核准後可使用目前開放的公開牌組 API 及其全部格式 `json`、`txt`、`card`，使用限於通知信載明的應用、用途及條件。請以 [bottleneko2021@gmail.com](mailto:bottleneko2021@gmail.com) 寄出的書面核准通知為準。": {
+    "en": "Commercial use requires written approval from BottleNeko for each case. For product matching, referrals, paid services, advertising or other commercial use, describe the business model, workflow and how data will be displayed, stored or shared. Approval covers all available public deck API formats (`json`, `txt`, `card`) for the app, purpose and conditions in the written approval sent from [bottleneko2021@gmail.com](mailto:bottleneko2021@gmail.com).",
+    "ja": "商用利用には個別に BottleNeko の書面による承認が必要です。商品照合、購入誘導、有料サービス、広告などの商用利用では、事業形態、実際の利用手順、データの表示、保存、第三者への提供方法を申請時に説明してください。承認後は提供中の公開デッキ API の全形式（`json`、`txt`、`card`）を利用できます。[bottleneko2021@gmail.com](mailto:bottleneko2021@gmail.com) から届く書面の承認通知に記載されたアプリ、目的、条件に限ります。"
+  },
+  "## 貓罐子登入與帳號授權": {
+    "en": "## BottleNeko sign-in and account authorization",
+    "ja": "## BottleNeko ログインとアカウント認可"
+  },
+  "開發者可在開發者管理頁自行登記其控制的 HTTPS 網站來源。首次登記即啟用瀏覽器 SDK，後續變更來源請聯絡管理員。啟用後仍須由帳號持有人在主站確認授權。商用仍須逐案書面核准，使用範圍以核准內容為限。": {
+    "en": "Register an HTTPS origin you control in My app. Initial registration enables the browser SDK. Contact an administrator to change the origin. The account holder must still grant access on the main site. Commercial use still requires individual written approval and is limited to the approved scope.",
+    "ja": "アプリ管理で自分が管理する HTTPS オリジンを登録できます。初回登録でブラウザ SDK が有効になります。変更は管理者にご連絡ください。有効化後も本サイトでアカウント所有者の許可が必要です。商用利用には引き続き個別の書面による承認が必要で、承認範囲内に限ります。"
+  },
+  "一般單筆及批次牌組查詢只提供已上架且明確公開的 WS 牌組。使用者選擇授權「唯讀 WS 牌組列表」時，該網站另可取得本人的公開和私人牌組摘要。這項授權無法取得私人牌組卡片內容、修改牌組、查閱他人的私人牌組或取得 Firebase 登入憑證。個人列表每頁計一次查詢，與同一應用的其他查詢共用配額。": {
+    "en": "Standard single and batch requests cover only published WS decks explicitly marked public. With permission to read a user’s WS deck list, the site also receives summaries of that user’s public and private decks. It cannot read cards in private decks, edit decks, view others’ private decks or obtain Firebase credentials. Each list page counts as one query against the app’s shared quota.",
+    "ja": "通常の個別・一括取得は、公開中で明示的に公開設定された WS デッキに限ります。「WS デッキ一覧の読み取り」を許可すると、そのサイトは本人の公開・非公開デッキの概要も取得できます。非公開デッキのカード内容、デッキの変更、他人の非公開デッキの閲覧、Firebase 認証情報の取得は許可されません。一覧は 1 ページを 1 件として同じアプリの他の照会と利用枠を共有します。"
+  },
+  "## Token 管理": {
+    "en": "## Token management",
+    "ja": "## トークン管理"
+  },
+  "Token 由開發者負責保管，限核准的應用使用。請以後端密鑰設定或受控的 MCP 用戶端保存，透過 HTTPS 和 Authorization 標頭傳送。請避免在公開網頁、網址、程式碼庫、截圖或紀錄中放置 token，以及把 token 交給未獲核准的第三方使用。": {
+    "en": "Developers must keep tokens secure and use them only for the approved app. Store tokens in backend secrets or a controlled MCP client. Send them over HTTPS in the Authorization header. Keep them out of public pages, URLs, repositories, screenshots and logs. Do not give them to unapproved third parties.",
+    "ja": "トークンは開発者が管理し、承認されたアプリに限り使用してください。バックエンドのシークレット設定または管理下の MCP クライアントで保管し、HTTPS の Authorization ヘッダーで送信してください。公開ページ、URL、リポジトリ、スクリーンショット、ログへの記載や、承認されていない第三者への提供は避けてください。"
+  },
+  "發現疑似外洩、誤用或未授權存取時，請立即停止使用並聯絡貓罐子處理停用或換發。": {
+    "en": "If you suspect a leak, misuse or unauthorized access, stop using the token immediately and contact BottleNeko to disable or replace it.",
+    "ja": "漏えい、誤用、不正アクセスの疑いがあれば、直ちに使用を止め、停止または再発行を BottleNeko にご相談ください。"
+  },
+  "## 內容及權利": {
+    "en": "## Content and rights",
+    "ja": "## コンテンツと権利"
+  },
+  "API 存取授權以核准的使用方式為限。牌組作者及其他權利人保有各自依法享有的權利。卡名、卡片效果文字、譯文、圖像、商標，以及牌組標題、描述或頭像所涉及的第三方權利，依各該權利人與適用法律處理。開發者應在使用前確認具備所需權限或其他合法依據。": {
+    "en": "API access is limited to approved uses. Deck authors and other rights holders retain their legal rights. Third-party rights in card names, effect text, translations, images, trademarks, deck titles, descriptions and avatars are subject to the respective rights holders and applicable law. Confirm that you have the necessary permissions or another lawful basis before use.",
+    "ja": "API の利用許可は承認された使い方に限ります。デッキ作者とその他の権利者はそれぞれの法的権利を保持します。カード名、効果文、翻訳、画像、商標、デッキ名、説明、アバターに関わる第三者の権利は、各権利者の定めと適用法に従います。利用前に必要な許諾やその他の法的根拠を確認してください。"
+  },
+  "公開牌組內容可供核准存取的範圍依平台公開狀態與[《API 使用規範》](api-acceptable-use.md)決定。對外顯示牌組時，請標示「牌組來源：貓罐子 BottleNeko」並連回原牌組。第三方內容另依其授權條件使用。": {
+    "en": "Access to public decks depends on their visibility and the [API usage policy](api-acceptable-use.md). When displaying decks externally, show “牌組來源：貓罐子 BottleNeko” and link to the original deck. Follow the license terms of third-party content.",
+    "ja": "公開デッキへのアクセス範囲は公開状態と [API 利用ポリシー](api-acceptable-use.md) によります。外部表示時には「牌組來源：貓罐子 BottleNeko」と明記し、元のデッキにリンクしてください。第三者のコンテンツにはその利用許諾条件が適用されます。"
+  },
+  "## 服務調整、停用與聯絡": {
+    "en": "## Service changes, suspension and contact",
+    "ja": "## サービスの変更、停止、連絡先"
+  },
+  "API 可能變更、暫停或退役。涉及既有串接的重大變更，貓罐子會於合理可行時在開發者平台公告，並提供生效時間或更新方式。發生疑似外洩、越權存取、違反核准用途、服務安全事件或依法有必要時，貓罐子得限制或停用 token。在可行且合法的範圍內，會通知原因並提供聯絡方式。": {
+    "en": "APIs may change, be suspended or be retired. When reasonably practicable, BottleNeko will announce major changes affecting existing integrations on the developer site with effective dates or update instructions. BottleNeko may restrict or disable tokens for suspected leaks, unauthorized access, use outside approval, security incidents or legal requirements. Where feasible and lawful, we will provide reasons and contact information.",
+    "ja": "API は変更、停止、廃止される場合があります。既存の連携に影響する重要な変更は、合理的に可能な範囲で発効時期または更新方法とともに開発者サイトで告知します。漏えいの疑い、権限外のアクセス、承認用途への違反、セキュリティ事故、法令上の必要がある場合、BottleNeko はトークンを制限または停止できます。可能かつ適法な範囲で理由と連絡先をお知らせします。"
+  },
+  "如需終止串接、申訴或反映第三方權利問題，請寄信至 [bottleneko2021@gmail.com](mailto:bottleneko2021@gmail.com)。附上應用名稱、相關牌組網址或請求識別碼即可，請勿提供完整 token 或密碼。依法得主張的權利與救濟依適用法律處理。": {
+    "en": "To end an integration, appeal or report a third-party rights issue, email [bottleneko2021@gmail.com](mailto:bottleneko2021@gmail.com). Include your app name, relevant deck URL or request ID. Never send a full token or password. Applicable law governs rights and remedies.",
+    "ja": "連携終了、異議申し立て、第三者の権利に関するご連絡は [bottleneko2021@gmail.com](mailto:bottleneko2021@gmail.com) へお願いします。アプリ名、該当デッキの URL またはリクエスト ID をお知らせください。トークン全文やパスワードは送らないでください。権利と救済は適用法に従います。"
+  },
+  "# 貓罐子開發者平台隱私權政策與個資蒐集告知": {
+    "en": "# BottleNeko Developers Privacy Policy and Personal Data Notice",
+    "ja": "# BottleNeko 開発者サイトのプライバシーポリシーと個人情報収集のお知らせ"
+  },
+  "## 蒐集者與適用範圍": {
+    "en": "## Who collects your data and when",
+    "ja": "## 収集者と適用範囲"
+  },
+  "貓罐子處理開發者平台上為申請、審核、API 存取與聯絡所需的個人資料。聯絡信箱為 [bottleneko2021@gmail.com](mailto:bottleneko2021@gmail.com)。在 BottleNeko 主站使用帳號與管理牌組時，另適用[主站隱私權政策](https://bottleneko.app/policy/)。": {
+    "en": "BottleNeko processes personal data needed for applications, reviews, API access and communication. Contact [bottleneko2021@gmail.com](mailto:bottleneko2021@gmail.com). The [main site privacy policy](https://bottleneko.app/policy/) also applies to accounts and deck management on BottleNeko’s main site.",
+    "ja": "BottleNeko は申請、審査、API アクセス、連絡に必要な個人情報を取り扱います。連絡先は [bottleneko2021@gmail.com](mailto:bottleneko2021@gmail.com) です。本サイトでのアカウント利用とデッキ管理には[本サイトのプライバシーポリシー](https://bottleneko.app/policy/)も適用されます。"
+  },
+  "## 蒐集資料及用途": {
+    "en": "## Data collected and purposes",
+    "ja": "## 収集する情報と目的"
+  },
+  "| 情境 | 可能取得的資料 | 用途 |": {
+    "en": "| Context | Data we may collect | Purpose |",
+    "ja": "| 場面 | 取得する可能性のあるデータ | 目的 |"
+  },
+  "| --- | --- | --- |": {
+    "en": "| --- | --- | --- |",
+    "ja": "| --- | --- | --- |"
+  },
+  "| 開發者申請及聯絡 | 開發者或組織名稱、聯絡人、電子郵件、應用名稱、應用網址、預計用途、預計每日用量、商用與資料使用說明、同意條款的版本與時間，以及您主動提供的聯絡內容。 | 驗證信箱、審核申請、通知結果、交付 token、管理授權、處理支援或權利請求。 |": {
+    "en": "| Applications and contact | Developer or organization name, contact person, email, app name and URL, intended use, estimated daily volume, commercial and data use details, terms version and acceptance time, and messages you provide. | Verify email, review applications, notify you, deliver tokens, manage permissions and handle support or rights requests. |",
+    "ja": "| 申請と連絡 | 開発者または組織の名称、担当者、メールアドレス、アプリ名と URL、利用目的、想定日次利用量、商用利用とデータ利用の説明、同意した規約の版と日時、ご提供の連絡内容。 | メール確認、審査、結果通知、トークンの交付、権限管理、サポートや権利請求への対応。 |"
+  },
+  "| 驗證與防濫用 | 寄送信箱、驗證時間、驗證嘗試與結果。網路連線時會處理來源 IP，平台使用雜湊識別值控制寄信與操作頻率。 | 驗證信箱可收信、限制自動化濫用及保障服務安全。 |": {
+    "en": "| Verification and abuse prevention | Recipient email, verification time, attempts and results. We process source IP addresses during connections and use hashed identifiers to limit email and action frequency. | Verify delivery, limit automated abuse and secure the service. |",
+    "ja": "| 確認と不正利用防止 | 送信先、確認日時、試行と結果。接続時に送信元 IP を処理し、ハッシュ化した識別子で送信や操作の頻度を制御します。 | 受信確認、自動化による不正利用の抑制、安全性の確保。 |"
+  },
+  "| 開發者 API、MCP 與文件 | Token 識別資訊、請求時間、路徑範本、HTTP 狀態、配額扣計、耗時、請求 ID 和管理紀錄。處理牌組查詢時會使用您提交的牌組代碼。 | 驗證存取權、計算配額、回應請求及排查問題。平台的用量表不記錄查詢內容或完整 token。 |": {
+    "en": "| Developer API, MCP and docs | Token identifiers, request time, route template, HTTP status, quota charge, duration, request ID and admin records. We process submitted deck codes for queries. | Authenticate, calculate usage, respond and troubleshoot. Usage records omit query content and full tokens. |",
+    "ja": "| 開発者 API、MCP、文書 | トークン識別情報、要求時刻、経路テンプレート、HTTP 状態、利用枠の消費、所要時間、リクエスト ID、管理記録。照会には送信されたデッキコードを使用します。 | 権限確認、利用量の計算、応答、問題調査。利用記録には照会内容やトークン全文を保存しません。 |"
+  },
+  "| 公開牌組作者 | 由主站公開牌組取得的公開名稱與頭像。 | 牌組 API 的 `json` 回應提供作者識別與來源標示，供核准的應用在核准用途內使用。 |": {
+    "en": "| Public deck authors | Public display names and avatars from public decks on the main site. | The deck API’s `json` response identifies and credits authors for approved apps and purposes. |",
+    "ja": "| 公開デッキの作者 | 本サイトの公開デッキから得た公開名とアバター。 | 承認されたアプリと用途に限り、デッキ API の `json` 応答で作者と出典を示します。 |"
+  },
+  "| 管理台 | Firebase 驗證管理員身分所需的帳號識別資訊及管理台工作階段。 | 限授權管理員使用後台、審核、管理 token 及處理支援。 |": {
+    "en": "| Admin console | Account identifiers needed by Firebase to authenticate administrators and admin sessions. | Restrict console access, reviews, token management and support to authorized administrators. |",
+    "ja": "| 管理画面 | Firebase の管理者認証に必要なアカウント識別情報と管理セッション。 | 許可された管理者だけが管理画面を利用し、審査、トークン管理、サポートを行うため。 |"
+  },
+  "若提供其他人的聯絡資訊，請確認對方知悉資料會用於此項申請，且您有權使用。請勿在申請備註、用途說明或支援郵件附上與串接無關的個人資料、密碼和完整金鑰。": {
+    "en": "When providing someone else’s contact details, make sure they know about this use and you have permission. Keep unrelated personal data, passwords and full keys out of application notes, purpose descriptions and support emails.",
+    "ja": "他の方の連絡先を提供する場合は、この申請での使用を本人が認識し、提供する権限があることを確認してください。備考、用途説明、サポートメールに連携に無関係な個人情報、パスワード、鍵の全文を記載しないでください。"
+  },
+  "## 貓罐子登入與個人牌組列表": {
+    "en": "## BottleNeko sign-in and personal deck lists",
+    "ja": "## BottleNeko ログインと個人デッキ一覧"
+  },
+  "使用者選擇在其他網站以貓罐子登入時，貓罐子透過 Firebase Authentication 核對主站身分。發行者使用短效 Cookie 將此瀏覽器與本次授權請求連結。平台處理帳號識別碼、應用識別碼、登記的網站、授權範圍、有效期限及憑證摘要，以完成登入、查詢及撤銷。": {
+    "en": "When you sign in to another site with BottleNeko, Firebase Authentication verifies your main site identity. The issuer links this browser to the request with a short-lived cookie. We process account and app identifiers, registered site, scope, expiry and credential digests for sign-in, queries and revocation.",
+    "ja": "他サイトで BottleNeko ログインを選ぶと、Firebase Authentication が本サイトの本人確認を行います。発行者は短期 Cookie でブラウザと今回の認可要求を関連付けます。ログイン、照会、取り消しのためにアカウントとアプリの識別子、登録サイト、権限範囲、有効期限、認証情報のダイジェストを処理します。"
+  },
+  "- 同意「唯讀 WS 牌組列表」時，該網站可透過短效憑證取得您的 WS 牌組代碼、名稱、公開狀態與更新時間，包含私人牌組，排除已刪除及下架牌組。您的 Firebase 憑證和帳號 UID 不會提供給該網站。": {
+    "en": "- Read-only WS deck list access lets the site use short-lived credentials to obtain deck codes, names, visibility and update times. Private decks are included, deleted and delisted decks are excluded. The site does not receive your Firebase credentials or account UID.",
+    "ja": "- WS デッキ一覧の読み取りを許可すると、サイトは短期の認証情報でデッキコード、名前、公開状態、更新時刻を取得できます。非公開デッキを含み、削除済み・掲載終了のデッキは除きます。Firebase 認証情報とアカウント UID は提供されません。"
+  },
+  "- 同意「僅辨識帳號」時，網站可取得依回呼網域產生的帳號識別碼。此權限不包含私人列表。": {
+    "en": "- Identity-only access provides an account identifier derived for the callback domain. It excludes private lists.",
+    "ja": "- アカウント識別のみを許可すると、コールバックのドメインごとに生成される識別子が提供されます。非公開一覧は含まれません。"
+  },
+  "- 授權請求與瀏覽器驗證 Cookie 最長有效 15 分鐘，一次性授權碼最長有效 3 分鐘，使用者 access token 最長有效 15 分鐘。憑證到期即失效，平台啟動及每小時執行過期授權資料清理。一般 API 用量紀錄依原政策保存，不寫入帳號 UID 或牌組內容。": {
+    "en": "- Authorization requests and browser verification cookies last up to 15 minutes, one-time authorization codes up to 3 minutes and user access tokens up to 15 minutes. Credentials become invalid at expiry. Expired authorization data is cleaned up at startup and hourly. Normal API usage records follow the existing retention policy and exclude account UIDs and deck content.",
+    "ja": "- 認可要求とブラウザ確認 Cookie は最長 15 分、使い捨て認可コードは最長 3 分、ユーザーアクセストークンは最長 15 分で失効します。起動時と毎時に期限切れの認可データを削除します。通常の API 利用記録は従来のポリシーに従い、アカウント UID やデッキ内容は記録しません。"
+  },
+  "- 您可在主站的「已連結的應用」按應用及權限分別撤銷。撤銷後，該授權無法再用來讀取列表。撤銷無法取回先前已傳給網站的資料，也不會登出第三方網站。請參閱該網站的隱私權政策，或聯絡該網站提出刪除要求。": {
+    "en": "- Revoke access by app and permission under Linked apps on the main site. This stops further list access under that grant. It cannot retrieve data already transferred or sign you out of the third-party site. See that site’s privacy policy or contact it to request deletion.",
+    "ja": "- 本サイトの「連携済みアプリ」でアプリと権限ごとに取り消せます。その認可では以後一覧を読めません。送信済みのデータは回収できず、他サイトからもログアウトされません。削除はそのサイトのポリシーを確認するか、直接ご依頼ください。"
+  },
+  "## 利用地區、對象與方式": {
+    "en": "## Where, how and by whom data is used",
+    "ja": "## 利用地域、方法、利用者"
+  },
+  "貓罐子以網站、資料庫、電子郵件及管理介面處理以上資料。資料由執行審核、營運及支援所需的管理人員和必要的服務供應商處理。網路轉送、寄信及身分驗證可能涉及台灣境內外的系統與資料中心。": {
+    "en": "BottleNeko uses websites, databases, email and admin interfaces to process this data. Access is limited to staff and providers needed for reviews, operations and support. Network routing, email and authentication may involve systems and data centers in Taiwan and abroad.",
+    "ja": "BottleNeko はウェブサイト、データベース、メール、管理画面で上記データを処理します。審査、運営、サポートに必要な担当者とサービス提供者が取り扱います。ネットワーク転送、メール、認証に台湾内外のシステムやデータセンターを利用する場合があります。"
+  },
+  "- Cloudflare 提供網站及 API 的網路轉送與安全防護，會處理提供該服務所需的連線資訊。 [Cloudflare 隱私權政策](https://www.cloudflare.com/privacypolicy/)": {
+    "en": "- Cloudflare routes and protects site and API traffic and processes connection information needed for these services. [Cloudflare privacy policy](https://www.cloudflare.com/privacypolicy/)",
+    "ja": "- Cloudflare はサイトと API の通信を転送・保護し、必要な接続情報を処理します。[Cloudflare プライバシーポリシー](https://www.cloudflare.com/privacypolicy/)"
+  },
+  "- Google Gmail 寄送信箱驗證碼、收件確認、管理員審核通知及核准通知，會處理寄件人、收件信箱與信件內容。收件確認與管理員審核通知內附申請摘要，分別送往申請人驗證過的電子郵件與管理員的審核信箱。收件端的郵件服務也會處理送達信件所需的資料。 [Google 隱私權政策](https://policies.google.com/privacy)": {
+    "en": "- Google Gmail sends verification codes, receipts, review alerts and approval notices, processing sender, recipient and message content. Receipts and review alerts include application summaries sent to the applicant’s verified address and the admin review mailbox respectively. Receiving mail providers also process data needed for delivery. [Google privacy policy](https://policies.google.com/privacy)",
+    "ja": "- Google Gmail は確認コード、受付確認、管理者への審査通知、承認通知の送信に際し、送信者、宛先、本文を処理します。申請概要を含む受付確認は確認済みの申請者アドレスへ、審査通知は管理者の審査用アドレスへ送信されます。受信側のメールサービスも配信に必要な情報を処理します。[Google プライバシーポリシー](https://policies.google.com/privacy)"
+  },
+  "- Firebase Authentication 用於管理員登入。開發者填寫申請表時，以電子郵件驗證流程確認可收信。 [Firebase 隱私與安全說明](https://firebase.google.com/support/privacy)": {
+    "en": "- Firebase Authentication handles admin sign-in. Applicants verify email delivery through an email verification process. [Firebase privacy and security](https://firebase.google.com/support/privacy)",
+    "ja": "- 管理者ログインには Firebase Authentication を利用します。開発者の申請時にはメール認証で受信を確認します。[Firebase のプライバシーとセキュリティ](https://firebase.google.com/support/privacy)"
+  },
+  "- 核准的開發者因應核准用途讀取公開牌組時，可能收到該牌組作者的公開名稱及頭像。若因法律規定須提供資料，依規定向適格機關或對象提供必要範圍的資料。": {
+    "en": "- Approved developers retrieving public decks for approved purposes may receive authors’ public names and avatars. Where required by law, necessary data is disclosed to competent authorities or recipients.",
+    "ja": "- 承認済みの開発者が承認目的で公開デッキを取得すると、作者の公開名とアバターが提供される場合があります。法令上必要な場合は、適格な機関や相手に必要な範囲で情報を提供します。"
+  },
+  "## 保存期間": {
+    "en": "## Retention",
+    "ja": "## 保存期間"
+  },
+  "平台的 API 與文件用量紀錄保存 30 天，逾期清除。申請驗證碼有效 10 分鐘。驗證紀錄約在到期滿一天後由例行清除作業移除。核准通知的 token 領取連結最長有效 72 小時。": {
+    "en": "API and documentation usage logs are deleted after 30 days. Verification codes last 10 minutes. Routine cleanup removes verification records about a day after expiry. Token claim links in approval emails last up to 72 hours.",
+    "ja": "API と文書の利用記録は 30 日後に削除します。申請確認コードは 10 分間有効です。確認記録は期限の約 1 日後に定期削除します。承認通知のトークン受取リンクは最長 72 時間有効です。"
+  },
+  "平台內的申請資料、審核紀錄及條款同意紀錄依下列期限保存。": {
+    "en": "We retain application, review and terms acceptance records as follows.",
+    "ja": "申請情報、審査記録、規約への同意記録は以下の期間保存します。"
+  },
+  "- 待審申請自申請日起保留 90 天。逾期仍待審時清除，可重新申請。": {
+    "en": "- Pending applications are kept for 90 days from submission. If still pending, they are deleted and you may reapply.",
+    "ja": "- 審査中の申請は申請日から 90 日間保存します。期限時点で審査中の場合は削除され、再申請できます。"
+  },
+  "- 駁回或撤回的申請自結案日起保留 90 天。待審期間可來信申請撤回。": {
+    "en": "- Rejected or withdrawn applications are kept for 90 days from closure. You may request withdrawal by email while under review.",
+    "ja": "- 却下または取り下げた申請は手続き終了日から 90 日間保存します。審査中はメールで取り下げを依頼できます。"
+  },
+  "- 已核准的申請自串接結束日起保留 1 年。串接以目前核發的 token 到期或永久撤銷為結束，換發和暫停期間仍屬串接期間。如要提早結束，可來信請貓罐子處理。": {
+    "en": "- Approved applications are kept for one year from the end of integration. Integration ends when the current token expires or is permanently revoked. Replacement or suspension does not end it. Contact BottleNeko by email to end it early.",
+    "ja": "- 承認済みの申請は連携終了日から 1 年間保存します。現行トークンの期限切れまたは永久失効を連携終了とし、再発行や一時停止の期間も連携中とみなします。早期終了は BottleNeko にメールでご依頼ください。"
+  },
+  "期限屆滿後，平台例行清除申請資料及關聯 token 設定和管理紀錄。已寄出的郵件由寄收兩方及郵件服務依其保存設定管理。依法令義務或處理爭議所需的保存，以必要範圍及適用期間為限。": {
+    "en": "Routine cleanup removes expired application data, associated token settings and admin records. Sent messages are managed under the retention settings of senders, recipients and mail providers. Retention for legal obligations or disputes is limited to the necessary scope and applicable period.",
+    "ja": "期間満了後は申請情報、関連するトークン設定、管理記録を定期削除します。送信済みメールは送受信者とメールサービスの保存設定に従います。法令上の義務や紛争対応のための保存は必要な範囲と該当期間に限ります。"
+  },
+  "## 瀏覽器儲存與資料安全": {
+    "en": "## Browser storage and data security",
+    "ja": "## ブラウザの保存領域とデータ保護"
+  },
+  "管理台使用必要的工作階段 Cookie 讓已登入的管理員操作後台。登出會撤銷當次工作階段。PWA 的離線儲存用於離線提示頁面及圖示。平台以摘要比對 token，管理員可查看的副本加密保存。請透過後端或受控的 MCP 用戶端保存自己的 token。": {
+    "en": "The console uses essential session cookies for signed-in admins. Signing out revokes that session. PWA offline storage holds the offline notice and icon. We verify tokens by digest and encrypt admin-readable copies. Store your token on a backend or in a controlled MCP client.",
+    "ja": "管理画面ではログイン済みの管理者に必要なセッション Cookie を使用します。ログアウトするとそのセッションは失効します。PWA はオフライン案内とアイコンを保存します。トークンはダイジェストで照合し、管理者が閲覧できるコピーは暗号化して保存します。トークンはバックエンドまたは管理下の MCP クライアントで保管してください。"
+  },
+  "## 權利行使及不提供資料的影響": {
+    "en": "## Your rights and the effect of withholding data",
+    "ja": "## 権利の行使と情報を提供しない場合の影響"
+  },
+  "您可以請求查詢或閱覽、取得複製本、補充或更正、停止蒐集、處理或利用，以及刪除屬於您的個人資料。請寄信至 [bottleneko2021@gmail.com](mailto:bottleneko2021@gmail.com)，說明請求事項及相關申請或牌組，並使用可供聯絡和適當驗證身分的資訊。請勿寄送密碼、驗證碼或完整 token。貓罐子依適用法律處理請求。": {
+    "en": "You may request access, a copy, supplementation, correction or deletion of your personal data, or ask us to stop collecting, processing or using it. Email [bottleneko2021@gmail.com](mailto:bottleneko2021@gmail.com) with your request, relevant application or deck, and sufficient information for contact and identity verification. Never send passwords, verification codes or full tokens. BottleNeko handles requests under applicable law.",
+    "ja": "個人情報の照会、閲覧、コピー、補足、訂正、削除、収集・処理・利用の停止を請求できます。[bottleneko2021@gmail.com](mailto:bottleneko2021@gmail.com) に請求内容、関連する申請やデッキ、連絡と適切な本人確認に必要な情報をお送りください。パスワード、確認コード、トークン全文は送らないでください。BottleNeko は適用法に従い対応します。"
+  },
+  "聯絡信箱和申請表標示為必填的資料，用於完成驗證與審核。若您選擇不提供，將無法完成開發者申請或領取 token。選填欄位可留空。": {
+    "en": "Your contact email and required form fields are needed for verification and review. Without them, you cannot complete an application or receive a token. Optional fields may be left blank.",
+    "ja": "連絡用メールアドレスと必須項目は認証と審査に必要です。提供しない場合は申請やトークンの受け取りができません。任意項目は空欄にできます。"
+  },
+  "# 貓罐子開發者 API 使用規範": {
+    "en": "# BottleNeko Developer API Usage Policy",
+    "ja": "# BottleNeko 開発者 API 利用ポリシー"
+  },
+  "## 核准用途": {
+    "en": "## Approved uses",
+    "ja": "## 承認された用途"
+  },
+  "請從開發者文件列出的 API 或 MCP 存取資料，依核准的應用、用途及用量使用。商用須有貓罐子逐案書面核准。若獲准做商店匯入比對，可在顧客主動提交牌組碼並確認匯入後，按當次需求取得該牌組並比對商品。商店的售價、庫存與購物車由商店自己的系統處理。": {
+    "en": "Access data via the APIs or MCP listed in the developer docs, within the approved app, purpose and usage limits. Each commercial use requires written approval from BottleNeko. Approved stores may retrieve a deck and match products for that request once the customer submits a deck code and confirms import. The store’s own system handles pricing, stock and cart operations.",
+    "ja": "開発者文書に記載された API または MCP を通じて、承認されたアプリ、用途、利用量の範囲でデータを取得してください。商用利用には個別に BottleNeko の書面による承認が必要です。店舗の照合が承認された場合、顧客がデッキコードを入力して取り込みを確定した後、その都度デッキを取得し商品と照合できます。価格、在庫、カートは店舗側のシステムで処理します。"
+  },
+  "批次端點可供核准場景中一次必要的多牌組查詢。禁止猜測或掃描大量牌組碼、執行未經核准的背景同步、以多個 token 規避配額，或經由其他途徑取得未授權資料。": {
+    "en": "Use the batch endpoint for necessary multi-deck lookups in approved scenarios. Do not guess or scan deck codes at scale, run unapproved background syncs, bypass limits using multiple tokens or obtain unauthorized data through other channels.",
+    "ja": "一括取得は承認済みの用途で複数デッキの同時取得が必要な場合に利用できます。大量のコード推測や走査、未承認のバックグラウンド同期、複数トークンによる制限回避、別経路での権限外データ取得は禁止します。"
+  },
+  "## 可取用的資料及配額": {
+    "en": "## Available data and quotas",
+    "ja": "## 取得できるデータと利用枠"
+  },
+  "- 單筆及批次牌組 API 供查詢已上架且明確公開的 WS 牌組。非公開、已下架、已刪除及查無的牌組統一回傳 `404`。批次按各筆回報狀態。": {
+    "en": "- Single and batch APIs cover published WS decks explicitly marked public. Private, delisted, deleted and missing decks all return `404`. Batch responses report status per item.",
+    "ja": "- 個別・一括取得の対象は公開中で明示的に公開された WS デッキです。非公開、掲載終了、削除済み、存在しないデッキはいずれも `404` です。一括取得では各項目の状態を返します。"
+  },
+  "- 商用核准涵蓋已開放的單筆、批次 API 與 MCP，可使用 `json`、`txt` 和 `card`。省略格式時採用 `json`。使用範圍依書面核准的應用、用途和條件。": {
+    "en": "- Commercial approval covers available single and batch APIs and MCP in `json`, `txt` and `card` formats. The default is `json`. Follow the app, use and conditions in your written approval.",
+    "ja": "- 商用承認は提供中の個別・一括 API と MCP に適用され、`json`、`txt`、`card` に対応します。省略時は `json` です。書面で承認されたアプリ、目的、条件に従ってください。"
+  },
+  "- 單筆查詢每次計一副。批次每次可提交 1–10 副，配額依輸入筆數計算。重複代碼及已通過授權的查無或上游錯誤項目也計入。": {
+    "en": "- Each single query counts as one deck. A batch takes 1–10 decks and is charged per input, including duplicates and authorized queries that return missing results or upstream errors.",
+    "ja": "- 個別取得は 1 回 1 件です。一括取得は 1 回 1～10 件で、入力件数に応じて消費します。重複や認可後に該当なし・上流エラーとなった項目も含みます。"
+  },
+  "- 依各 token 的分鐘及每日上限使用。REST 與 MCP 共用配額。超出上限時遵照 `Retry-After`，查詢 token 用量免扣牌組配額。": {
+    "en": "- Observe the per-minute and daily token limits. REST and MCP share the quota. When limited, follow `Retry-After`. Usage checks do not consume deck quota.",
+    "ja": "- トークンごとの毎分・毎日の上限に従ってください。REST と MCP は利用枠を共有します。上限時は `Retry-After` に従ってください。トークンの使用量照会はデッキ利用枠を消費しません。"
+  },
+  "## 個人牌組列表": {
+    "en": "## Personal deck lists",
+    "ja": "## 個人デッキ一覧"
+  },
+  "請只為完成使用者同意及貓罐子核准的用途使用列表。不得將私人資料公開、提供給未獲授權的第三方，或把使用者授權憑證寫入網址、紀錄、分析工具及持久儲存。開發者應告知使用者資料如何使用、保存及刪除，以及聯絡與撤銷方式。": {
+    "en": "Use the list only for purposes approved by both the user and BottleNeko. Do not publish private data, provide it to unauthorized parties or write user credentials to URLs, logs, analytics or persistent storage. Explain how data is used, retained and deleted, how to contact you and how to revoke access.",
+    "ja": "一覧はユーザーの同意と BottleNeko の承認を得た目的に限り使用してください。非公開情報の公開、権限のない第三者への提供、ユーザー認可情報の URL、ログ、分析ツール、永続ストレージへの記録は禁止します。データの利用、保存、削除、連絡先、認可の取り消し方法を説明してください。"
+  },
+  "## 保存、分享與再利用": {
+    "en": "## Storage, sharing and reuse",
+    "ja": "## 保存、共有、再利用"
+  },
+  "將使用範圍限於完成核准用途所需的資料。串接需保存、快取或定期更新牌組資料時，應在申請中說明目的、期限、更新及刪除方式，依貓罐子書面核准的範圍執行。若核准的是單次匯入比對，回應用於當次處理。": {
+    "en": "Use only data necessary for approved purposes. For storage, caching or periodic updates, specify the purpose, duration, update and deletion methods in your application and follow BottleNeko’s written approval. For one-time imports, use the response only for that operation.",
+    "ja": "承認目的に必要なデータのみ使用してください。保存、キャッシュ、定期更新が必要な場合は目的、期間、更新・削除方法を申請し、書面の承認範囲に従ってください。単発の取り込み照合ではその処理に限って応答を使ってください。"
+  },
+  "知悉牌組已轉為非公開、下架或刪除時，應停止對外提供所存內容。在收到權利人或貓罐子通知後，應停止相關利用並依核准條件處理已保存副本。依法須留存的資料應與日常使用隔離。": {
+    "en": "Stop providing stored content externally when you learn a deck has become private, delisted or deleted. Upon notice from rights holders or BottleNeko, stop the relevant use and handle stored copies as approved. Isolate any legally required records from everyday use.",
+    "ja": "非公開化、掲載終了、削除を知った場合は保存した内容の外部提供を停止してください。権利者または BottleNeko の通知後は該当する利用を停止し、承認条件に従って保存済みのコピーを処理してください。法定保存データは日常利用から隔離してください。"
+  },
+  "未經另行書面核准，不得以 API 資料建立可供第三方查詢的鏡像或資料庫，也不得販售資料、轉售 API，或批量建立訓練資料集。禁止把公開作者名稱或頭像另作身分比對、行銷、名單或追蹤用途。對顧客展示牌組時，請標示「牌組來源：貓罐子 BottleNeko」並連回原牌組。": {
+    "en": "Without separate written approval, do not create third-party searchable mirrors or databases, sell data, resell the API or build bulk training datasets. Do not reuse public author names or avatars for identity matching, marketing, lists or tracking. Show “牌組來源：貓罐子 BottleNeko” and link to the original deck when displaying it to customers.",
+    "ja": "別途書面による承認なく第三者向けの検索ミラーやデータベースを作成したり、データ販売、API 転売、学習データセットの大量作成を行ったりしてはいけません。作者の公開名やアバターを本人照合、マーケティング、名簿、追跡に転用しないでください。顧客に表示する際は「牌組來源：貓罐子 BottleNeko」と明記し、元のデッキにリンクしてください。"
+  },
+  "## MCP 與外部服務": {
+    "en": "## MCP and external services",
+    "ja": "## MCP と外部サービス"
+  },
+  "可使用支援 Bearer token 的 MCP 用戶端完成核准的串接。請管理用戶端可用的工具及憑證範圍，避免在公開提示、共用設定或第三方可讀取的位置放入 token。若外部服務會接收或保留牌組內容、作者資料或使用者資訊，請在申請中說明使用範圍，並遵守該服務的條款及適用法令。": {
+    "en": "Use an MCP client supporting Bearer tokens for approved integrations. Control its tools and credential scope. Keep tokens out of public prompts, shared settings and third-party-readable locations. If an external service receives or stores decks, author data or user information, specify the scope in your application and comply with that service’s terms and applicable laws.",
+    "ja": "承認済みの連携には Bearer トークン対応の MCP クライアントを利用できます。ツールと認証情報の範囲を管理し、公開プロンプト、共有設定、第三者が読める場所にトークンを置かないでください。外部サービスがデッキ内容、作者情報、ユーザー情報を受け取る、または保存する場合は範囲を申請に記載し、サービス規約と適用法を守ってください。"
+  },
+  "## 安全或權利事件": {
+    "en": "## Security and rights incidents",
+    "ja": "## セキュリティと権利に関する問題"
+  },
+  "請將疑似外洩、濫用或權利申訴寄至 [bottleneko2021@gmail.com](mailto:bottleneko2021@gmail.com)。貓罐子可依事件範圍暫停受影響的存取，以保護資料與服務。申請恢復時，請說明修正措施與預定用途。": {
+    "en": "Report suspected leaks, misuse or rights complaints to [bottleneko2021@gmail.com](mailto:bottleneko2021@gmail.com). BottleNeko may suspend affected access to protect data and services. Describe corrective measures and intended use when requesting reinstatement.",
+    "ja": "漏えい、不正利用の疑い、権利に関する申し立ては [bottleneko2021@gmail.com](mailto:bottleneko2021@gmail.com) へお知らせください。BottleNeko はデータとサービスを保護するため該当範囲のアクセスを停止できます。再開を求める際は是正措置と利用目的を説明してください。"
+  },
+  "> 2026 年 12 月 14 日第 3 版，自發布時生效。": {
+    "en": "> Revision 3, December 14, 2026. Effective on publication.",
+    "ja": "> 2026 年 12 月 14 日第 3 版、公開時に発効。"
+  },
+  "- API 供查詢已上架且明確公開的 WS 牌組。非公開、已下架、已刪除及查無的牌組統一回傳 `404`。批次按各筆回報狀態。": {
+    "en": "- The API covers published WS decks explicitly marked public. Private, delisted, deleted and missing decks return `404`. Batch status is reported per item.",
+    "ja": "- API は公開中で明示的に公開された WS デッキを対象とします。非公開、掲載終了、削除済み、存在しないデッキは `404` を返します。一括取得では各項目の状態を返します。"
+  },
+  "> 2026 年 12 月 14 日第 2 版，自發布時生效。": {
+    "en": "> Revision 2, December 14, 2026. Effective on publication.",
+    "ja": "> 2026 年 12 月 14 日第 2 版、公開時に発効。"
+  },
+  "- Google Gmail 寄送信箱驗證碼及核准通知，會處理寄件人、收件信箱與必要的信件內容。收件端的郵件服務也會處理送達信件所需的資料。 [Google 隱私權政策](https://policies.google.com/privacy)": {
+    "en": "- Google Gmail sends email verification codes and approval notices, processing sender, recipient and required message content. Receiving mail providers also process data needed for delivery. [Google privacy policy](https://policies.google.com/privacy)",
+    "ja": "- Google Gmail は確認コードと承認通知の送信に必要な送信者、宛先、本文を処理します。受信側メールサービスも配信に必要なデータを処理します。[Google プライバシーポリシー](https://policies.google.com/privacy)"
+  },
+  "> 本版自 2026 年 12 月 14 日生效。": {
+    "en": "> Effective December 14, 2026.",
+    "ja": "> 2026 年 12 月 14 日発効。"
+  },
+  "商用須由貓罐子逐案書面核准，限於通知信載明的應用與用途。以 API 支援商店商品比對、導購、收費服務或廣告用途時，請在申請時說明。商用目前僅開放 `card` 格式，可取得公開牌組代碼、名稱、卡片 ID 和張數。請以 [bottleneko2021@gmail.com](mailto:bottleneko2021@gmail.com) 寄出並明確載明商用條件的通知為準。": {
+    "en": "Commercial use requires individual written approval from BottleNeko for the app and use identified in the notice. Describe product matching, referrals, paid services or advertising when applying. Commercial use currently supports only `card`, providing the public deck code, name, card IDs and quantities. Follow the notice from [bottleneko2021@gmail.com](mailto:bottleneko2021@gmail.com) explicitly stating commercial terms.",
+    "ja": "商用利用は BottleNeko が個別に書面で承認したアプリと用途に限ります。商品照合、購入誘導、有料サービス、広告用途は申請時に説明してください。商用は現時点で `card` のみ利用でき、公開デッキコード、名前、カード ID、枚数を取得できます。[bottleneko2021@gmail.com](mailto:bottleneko2021@gmail.com) からの商用条件を明記した通知に従ってください。"
+  },
+  "| 開發者申請及聯絡 | 開發者或組織名稱、聯絡人、電子郵件、應用名稱、應用網址、預計用途、預計每日用量、同意條款的版本與時間，以及您主動提供的聯絡內容。 | 驗證信箱、審核申請、通知結果、交付 token、管理授權、處理支援或權利請求。 |": {
+    "en": "| Applications and contact | Developer or organization name, contact person, email, app name and URL, intended use, estimated daily volume, terms version and acceptance time, and messages you provide. | Verify email, review applications, notify you, deliver tokens, manage permissions and handle support or rights requests. |",
+    "ja": "| 申請と連絡 | 開発者または組織の名称、担当者、メールアドレス、アプリ名と URL、利用目的、想定日次利用量、同意した規約の版と日時、ご提供の連絡内容。 | メール確認、審査、結果通知、トークン交付、権限管理、サポートや権利請求への対応。 |"
+  },
+  "| 公開牌組作者 | 由主站公開牌組取得的公開名稱與頭像。 | 在允許作者欄位的牌組 API 回應中提供作者識別與來源標示。商用 `card` 格式只提供牌組代碼、名稱、卡片 ID 與張數。 |": {
+    "en": "| Public deck authors | Public names and avatars from public decks on the main site. | Identify and credit the author in deck API responses allowing author fields. Commercial `card` supplies only deck code, name, card IDs and quantities. |",
+    "ja": "| 公開デッキの作者 | 本サイトの公開デッキから得た公開名とアバター。 | 作者欄が許可された API 応答で作者と出典を示します。商用 `card` はデッキコード、名前、カード ID、枚数のみ提供します。 |"
+  },
+  "- 商用 token 在單筆、批次 API 和 MCP 皆限用 `card`。省略 `format` 時採用 `card`，指定 `json` 或 `txt` 的 API 請求會收到 `403 FORMAT_NOT_ALLOWED`。格式受限而遭拒絕的請求免扣牌組配額。": {
+    "en": "- Commercial tokens are limited to `card` on single and batch APIs and MCP. Omitting `format` selects `card`. Requests specifying `json` or `txt` receive `403 FORMAT_NOT_ALLOWED`. Rejections for restricted formats do not consume deck quota.",
+    "ja": "- 商用トークンは個別・一括 API と MCP で `card` のみ利用可能です。`format` 省略時は `card` です。`json` や `txt` を指定すると `403 FORMAT_NOT_ALLOWED` が返ります。形式制限による拒否ではデッキ利用枠を消費しません。"
+  }
+}

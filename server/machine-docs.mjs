@@ -1,3 +1,5 @@
+import { languageLinks } from './site-locale.mjs'
+import { translate } from '../shared/i18n.mjs'
 import { apiOperations, defaultIssuerOrigin, publicDeckOperations, txtOptionNote, usageOperation } from './catalog.mjs'
 import { apiReleases, changelogMarkdownPath, changelogPath } from '../shared/api-changelog.mjs'
 
@@ -51,23 +53,27 @@ export function publicApiCatalog(origin) {
   }] }
 }
 
-export function publicAiPage(head) {
+export function publicAiPage(head, locale = 'zh-Hant') {
+  const t = text => translate(locale, text)
   const rows = discoveryLinks.filter(({ path }) => path !== '/docs/ai').map(({path, name, note}) => (
-    `<li><a href="${path}">${name}</a><span>${note.replaceAll('<TOKEN>', '&lt;TOKEN&gt;')}</span></li>`
+    `<li><a href="${path}">${t(name)}</a><span>${t(note).replaceAll('<TOKEN>', '&lt;TOKEN&gt;')}</span></li>`
   )).join('\n')
   return `<!doctype html>
-<html lang="zh-Hant">
+<html lang="${locale}">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#ffffff">
   ${head}
   <link rel="api-catalog" href="/.well-known/api-catalog" type="application/linkset+json">
-  <link rel="alternate" href="/llms.txt" type="text/plain" title="純文字串接導覽">
+  <link rel="alternate" href="/llms.txt" type="text/plain" title="${t('純文字串接導覽')}">
   <style>
     body { margin: 0; background: #f8f7fb; color: #201a2b; font: 16px/1.7 system-ui, sans-serif; }
     main { overflow-wrap: anywhere; max-width: 46rem; padding: 1.5rem max(1rem, env(safe-area-inset-right)) max(1.5rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left)); margin: auto; }
     nav { position: sticky; top: 0; padding: env(safe-area-inset-top) max(1rem, env(safe-area-inset-right)) 0 max(1rem, env(safe-area-inset-left)); border-bottom: 1px solid #e8e3ef; background: #ffffff; }
+    .languages { display:flex; gap:1rem; max-width:46rem; margin:auto; }
+    .languages a { min-height:44px; margin:0; font-size:.9rem; }
+    .languages [aria-current] { text-decoration:underline; }
     nav a { display: flex; align-items: center; gap: .65rem; font-weight: 700; max-width: 46rem; min-height: 62px; margin: auto; text-decoration: none; }
     @media (prefers-color-scheme: dark) { nav img { filter: hue-rotate(24deg) saturate(1.12); } }
     h1, h2 { line-height: 1.25; }
@@ -79,16 +85,16 @@ export function publicAiPage(head) {
   </style>
 </head>
 <body>
-<nav aria-label="導覽"><a href="/"><img src="/pwa/icon-192.png" alt="" width="40" height="40">BottleNeko 開發者平台</a></nav>
+<nav aria-label="${t('導覽')}"><a href="/"><img src="/pwa/icon-192.png" alt="" width="40" height="40">${t('BottleNeko 開發者平台')}</a>${languageLinks(locale)}</nav>
 <main>
-  <h1>AI 串接指南</h1>
-  <p>${serviceSummary}</p>
-  <h2>使用 MCP</h2>
-  <p>${bootstrapText}</p>
-  <h2>文件入口</h2>
+  <h1>${t('AI 串接指南')}</h1>
+  <p>${t(serviceSummary)}</p>
+  <h2>${t('使用 MCP')}</h2>
+  <p>${t(bootstrapText)}</p>
+  <h2>${t('文件入口')}</h2>
   <ul>
     ${rows}
-    <li><a href="/llms.txt">純文字串接導覽</a><span>適合直接由 AI 或程式讀取。</span></li>
+    <li><a href="/llms.txt">${t('純文字串接導覽')}</a><span>${t('適合直接由 AI 或程式讀取。')}</span></li>
   </ul>
 </main></body>
 </html>`

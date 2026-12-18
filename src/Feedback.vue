@@ -1,4 +1,5 @@
 <script setup>
+import { locale, t, Message } from './i18n.js'
 import { onMounted, onUnmounted, ref } from 'vue'
 import { ArrowUpRight } from '@lucide/vue'
 import { feedbackPath, feedbackRepository, feedbackTypes } from '../shared/feedback.mjs'
@@ -34,9 +35,9 @@ function pollReceipt() {
 async function loadChallenge() {
   try {
     await import('altcha')
-    await import('altcha/i18n/zh-tw')
+    await Promise.all([import('altcha/i18n/zh-tw'), import('altcha/i18n/ja')])
     widgetReady.value = true
-  } catch { message.value = '暫時無法載入人機驗證，請重新整理頁面。' }
+  } catch { message.value = t('暫時無法載入人機驗證，請重新整理頁面。') }
 }
 
 async function submit() {
@@ -57,7 +58,7 @@ async function submit() {
       await refreshReceipt(submissionId)
       if (receipt.value) history.replaceState(null, '', feedbackPath + '#' + receipt.value.id)
     }
-    if (!receipt.value) message.value = error.status === undefined ? '連線中斷，請確認網路後再試。' : error.message
+    if (!receipt.value) message.value = error.status === undefined ? t('連線中斷，請確認網路後再試。') : error.message
   } finally {
     challenge.value = ''
     widget.value?.reset()
@@ -88,40 +89,40 @@ onUnmounted(() => clearInterval(pollTimer))
   <main class="public-main changelog">
     <header class="changelog-heading">
       <div>
-        <h1>寫回饋</h1>
-        <p>回報 API 或文件問題，或提出功能建議。</p>
+        <h1>{{ t('寫回饋') }}</h1>
+        <p>{{ t('回報 API 或文件問題，或提出功能建議。') }}</p>
       </div>
-      <a class="button secondary" :href="feedbackRepository + '/issues'" target="_blank" rel="noopener noreferrer">查看 GitHub Issues <ArrowUpRight :size="16" /></a>
+      <a class="button secondary" :href="feedbackRepository + '/issues'" target="_blank" rel="noopener noreferrer">{{ t('查看 GitHub Issues') }} <ArrowUpRight :size="16" /></a>
     </header>
     <section v-if="receipt" class="surface article stack">
-      <h2>{{ receipt.status === 'published' ? 'GitHub Issue 已建立' : '已收到回饋' }}</h2>
-      <p>回饋編號 <code>{{ receipt.id }}</code></p>
-      <p v-if="receipt.status === 'queued'" role="status">回饋已儲存。GitHub Issue 建立後，會在這裡顯示連結。</p>
+      <h2>{{ receipt.status === 'published' ? t('GitHub Issue 已建立') : t('已收到回饋') }}</h2>
+      <p><Message text="回饋編號 {0}"><code>{{ receipt.id }}</code></Message></p>
+      <p v-if="receipt.status === 'queued'" role="status">{{ t('回饋已儲存。GitHub Issue 建立後，會在這裡顯示連結。') }}</p>
       <p v-if="message" class="feedback error" role="alert">{{ message }}</p>
       <div class="heading-actions">
-        <a v-if="receipt.issueUrl" class="button primary" :href="receipt.issueUrl" target="_blank" rel="noopener noreferrer">查看 Issue <ArrowUpRight :size="16" /></a>
-        <button v-else class="button secondary" :disabled="refreshing" @click="pollReceipt">查詢狀態</button>
-        <button class="button secondary" :disabled="refreshing" @click="writeAnother">再寫一筆</button>
+        <a v-if="receipt.issueUrl" class="button primary" :href="receipt.issueUrl" target="_blank" rel="noopener noreferrer">{{ t('查看 Issue') }} <ArrowUpRight :size="16" /></a>
+        <button v-else class="button secondary" :disabled="refreshing" @click="pollReceipt">{{ t('查詢狀態') }}</button>
+        <button class="button secondary" :disabled="refreshing" @click="writeAnother">{{ t('再寫一筆') }}</button>
       </div>
     </section>
     <form v-else class="surface article stack feedback-form" @submit.prevent="submit">
-      <p id="feedback-public">BottleNeko 會保存回饋並公開發佈到 GitHub。請勿填入 token、密碼或個人資料。</p>
+      <p id="feedback-public">{{ t('BottleNeko 會保存回饋並公開發佈到 GitHub。請勿填入 token、密碼或個人資料。') }}</p>
       <div class="editor-grid">
-        <label class="wide">類型
+        <label class="wide">{{ t('類型') }}
           <select v-model="issueType" :disabled="sending">
-            <option v-for="type in feedbackTypes" :key="type">{{ type }}</option>
+            <option v-for="type in feedbackTypes" :key="type" :value="type">{{ t(type) }}</option>
           </select>
         </label>
-        <label class="wide">標題<input v-model.trim="title" :readonly="sending" maxlength="100" required /></label>
-        <label class="wide">回饋內容
-          <textarea v-model.trim="description" :readonly="sending" maxlength="2400" rows="6" aria-describedby="feedback-public" placeholder="如為問題回報，可附上端點、重現步驟、預期結果與實際結果。" required />
+        <label class="wide">{{ t('標題') }}<input v-model.trim="title" :readonly="sending" maxlength="100" required /></label>
+        <label class="wide">{{ t('回饋內容') }}
+          <textarea v-model.trim="description" :readonly="sending" maxlength="2400" rows="6" aria-describedby="feedback-public" :placeholder="t('如為問題回報，可附上端點、重現步驟、預期結果與實際結果。')" required />
         </label>
       </div>
-      <altcha-widget v-if="widgetReady" ref="widget" challenge="/feedback/challenge" language="zh-tw" auto="off"
+      <altcha-widget v-if="widgetReady" ref="widget" challenge="/feedback/challenge" :language="locale === 'zh-Hant' ? 'zh-tw' : locale" auto="off"
         @statechange="challenge = $event.detail.state === 'verified' ? $event.detail.payload : ''" @expired="challenge = ''" />
       <p v-if="message" class="feedback error" role="alert">{{ message }}</p>
       <div class="heading-actions">
-        <button class="button primary" :disabled="!title || !description || !challenge || sending">{{ sending ? '送出中…' : '送出回饋' }}</button>
+        <button class="button primary" :disabled="!title || !description || !challenge || sending">{{ sending ? t('送出中…') : t('送出回饋') }}</button>
       </div>
     </form>
   </main>
