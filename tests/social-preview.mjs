@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { buildApp } from '../server/app.mjs'
 import { hashPassword, secret } from '../server/security.mjs'
 import { legalVersion } from '../shared/legal.mjs'
@@ -68,7 +69,12 @@ export async function verifySocialPreviews() {
       assert.equal(meta(head, 'twitter:image:alt'), meta(head, 'og:image:alt'))
       const image = new URL(meta(head, key))
       assert.equal(image.origin, origin)
-      assert.match(image.search, /^\?v=[a-f0-9]{12}$/)
+      assert.match(image.search, /^\?v=[a-f0-9]{16}$/)
+      for (const suffix of ['', '?v=previous']) {
+        const fallback = await app.inject({ url: image.pathname + suffix, headers })
+        assert.equal(fallback.statusCode, 200)
+        assert.equal(fallback.headers['cache-control'], 'no-store')
+      }
       const url = image.pathname + image.search
       for (const method of ['HEAD', 'GET']) {
         const response = await app.inject({ url, method, headers })
@@ -78,6 +84,7 @@ export async function verifySocialPreviews() {
         assert.equal(response.headers['set-cookie'], undefined)
         if (method === 'HEAD') continue
         const data = response.rawPayload
+        assert.equal(image.searchParams.get('v'), createHash('sha256').update(data).digest('hex').slice(0, 16))
         assert.equal(data.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
         assert.equal(data.readUInt32BE(16), 1200)
         assert.equal(data.readUInt32BE(20), height)

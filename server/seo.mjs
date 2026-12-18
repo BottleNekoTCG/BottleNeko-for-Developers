@@ -18,10 +18,11 @@ export async function registerSeo(app, origin, serveWeb) {
     images[file] = site + path
     if (!serveWeb) continue
     const data = await readFile(new URL('../dist' + path, import.meta.url))
-    const revision = createHash('sha256').update(data).digest('hex').slice(0, 12)
+    const revision = createHash('sha256').update(data).digest('hex').slice(0, 16)
     images[file] += '?v=' + revision
-    app.get(path, async (_request, reply) => reply
-      .header('Cache-Control', 'public, max-age=86400')
+    // During a rollout the request can reach an instance serving another revision.
+    app.get(path, async (request, reply) => reply
+      .header('Cache-Control', request.query.v === revision ? 'public, max-age=86400' : 'no-store')
       .type('image/png').send(data))
   }
 
